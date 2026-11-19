@@ -1,0 +1,39 @@
+name: Backend CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: backend-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: dewaloker_test
+          POSTGRES_USER: dewaloker
+          POSTGRES_PASSWORD: dewaloker
+        ports: [5432:5432]
+        options: >-
+          --health-cmd "pg_isready -U dewaloker -d dewaloker_test"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://dewaloker:dewaloker@localhost:5432/dewaloker_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: test -z "$(gofmt -l cmd internal)"
+      - run: go mod verify
+      - run: go vet ./...
+      - run: go test -race -coverprofile=coverage.out ./...
+      - run: go build ./cmd/api
+      - run: docker build -t dewaloker-be:ci .
