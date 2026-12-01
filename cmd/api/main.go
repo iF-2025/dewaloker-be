@@ -14,6 +14,7 @@ import (
 	"github.com/iF-2025/dewaloker-be/internal/config"
 	"github.com/iF-2025/dewaloker-be/internal/database"
 	"github.com/iF-2025/dewaloker-be/internal/httpapi"
+	"github.com/iF-2025/dewaloker-be/internal/market"
 	"github.com/iF-2025/dewaloker-be/internal/vacancy"
 	"github.com/joho/godotenv"
 	"gorm.io/gorm"
@@ -48,11 +49,14 @@ func run(log *slog.Logger) error {
 		if err := vacancy.Migrate(migration, db); err != nil {
 			return errors.New("vacancy schema migration failed")
 		}
+		if err := market.Migrate(migration, db); err != nil {
+			return errors.New("marketplace schema migration failed")
+		}
 	} else {
 		log.Warn("DATABASE_URL unset: readiness remains unavailable")
 	}
 	ai := aiclient.New(cfg.AIBaseURL, cfg.AITimeout)
-	api := httpapi.New(cfg, httpapi.Dependencies{DB: db, AI: ai, Extractor: ai, Logger: log})
+	api := httpapi.New(cfg, httpapi.Dependencies{DB: db, AI: ai, Extractor: ai, Marketplace: ai, Logger: log})
 	server := &http.Server{Addr: cfg.HTTPAddr, Handler: api, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 75 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

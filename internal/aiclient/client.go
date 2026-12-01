@@ -10,12 +10,46 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/iF-2025/dewaloker-be/internal/market"
 	"github.com/iF-2025/dewaloker-be/internal/vacancy"
 )
 
 type Client struct {
 	baseURL string
 	http    *http.Client
+}
+
+func (c *Client) ReviewCV(ctx context.Context, contentType string, data []byte) (json.RawMessage, error) {
+	ctx, cancel := context.WithTimeout(ctx, 22*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/api/v1/review-cv", bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", contentType)
+	client := *c.http
+	client.Timeout = 0
+	response, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	body := io.LimitReader(response.Body, 32*1024)
+	if response.StatusCode == http.StatusUnprocessableEntity {
+		var invalid struct{ Detail string }
+		if json.NewDecoder(body).Decode(&invalid) == nil && invalid.Detail != "" && len(invalid.Detail) < 300 {
+			return nil, market.InvalidDocument{Message: invalid.Detail}
+		}
+	}
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("CV review returned %d", response.StatusCode)
+	}
+	var output json.RawMessage
+	decoder := json.NewDecoder(body)
+	if err := decoder.Decode(&output); err != nil || !errors.Is(decoder.Decode(new(any)), io.EOF) {
+		return nil, errors.New("invalid CV review response")
+	}
+	return output, nil
 }
 
 func (c *Client) Extract(ctx context.Context, contentType string, data []byte) (vacancy.Extraction, error) {

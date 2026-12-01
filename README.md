@@ -50,3 +50,11 @@ docker compose config --quiet
 ```
 
 Set TEST_DATABASE_URL ke PostgreSQL uji untuk menjalankan tes integrasi sesi, duplikasi, idempotensi, dan persetujuan. Untuk rilis via VPS, lihat [konfigurasi deploy](deploy/README.md).
+
+## Katalog publik dan akun
+
+GET /api/v1/jobs dan GET /api/v1/jobs/{id} mengembalikan lowongan terbit yang masih aktif. Filter daftar mencakup q, location, kind, page, dan map=1. Perubahan dari ruang HR muncul di katalog dan peta setelah dipublikasikan.
+
+POST /api/v1/accounts membuat akun seeker atau hr. POST, GET, dan DELETE /api/v1/account/session mengelola cookie sesi publik. Akun HR mengakses /api/v1/hr/jobs untuk membuat dan mengubah lowongan sendiri. /api/v1/hr/poster mengisi rincian awal lewat OCR. Setiap lowongan publik memerlukan titik peta dan tujuan lamaran.
+
+POST /api/v1/account/cv-review memeriksa sesi sebelum meneruskan file hingga 5 MB ke FastAPI. Berkas dan hasil analisis diproses sementara. Skema market_accounts, market_sessions, dan market_jobs terpisah dari tabel review admin.

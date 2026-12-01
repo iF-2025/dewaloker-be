@@ -11,16 +11,18 @@ import (
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
 	"github.com/iF-2025/dewaloker-be/internal/config"
+	"github.com/iF-2025/dewaloker-be/internal/market"
 	"github.com/iF-2025/dewaloker-be/internal/vacancy"
 	"gorm.io/gorm"
 )
 
 type AIChecker interface{ Check(context.Context) error }
 type Dependencies struct {
-	DB        *gorm.DB
-	AI        AIChecker
-	Logger    *slog.Logger
-	Extractor vacancy.Extractor
+	DB          *gorm.DB
+	AI          AIChecker
+	Logger      *slog.Logger
+	Extractor   vacancy.Extractor
+	Marketplace market.Model
 }
 type ServiceStatus struct {
 	Name   string `json:"name"`
@@ -81,6 +83,7 @@ func New(cfg config.Config, deps Dependencies) *gin.Engine {
 	router.NoRoute(func(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "not_found", "message": "Route not found"}})
 	})
+	market.Register(api, deps.DB, deps.Marketplace, cfg.CORSOrigins, cfg.Environment == "production")
 	vacancy.Register(api, deps.DB, deps.Extractor, vacancy.Credentials{
 		Username: cfg.AdminUser, PasswordHash: cfg.AdminHash,
 		SecureCookie: cfg.Environment == "production", Origins: cfg.CORSOrigins,
