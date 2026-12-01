@@ -1,0 +1,75 @@
+name: dewaloker-prod
+
+x-runtime: &runtime
+  restart: unless-stopped
+  logging:
+    driver: local
+
+services:
+  proxy:
+    <<: *runtime
+    image: caddy:2-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+  fe:
+    <<: *runtime
+    image: ${DEWALOKER_FE_IMAGE:-ghcr.io/if-2025/dewaloker-fe:bootstrap}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  be:
+    <<: *runtime
+    image: ${DEWALOKER_BE_IMAGE:-ghcr.io/if-2025/dewaloker-be:bootstrap}
+    environment:
+      APP_ENV: production
+      DATABASE_URL: postgres://dewaloker:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in production.env}@db:5432/dewaloker?sslmode=disable
+      CORS_ORIGINS: https://asah.boysteven.com
+      AI_BASE_URL: http://ai:8000
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  ai:
+    <<: *runtime
+    image: ${DEWALOKER_AI_IMAGE:-ghcr.io/if-2025/dewaloker-ai:bootstrap}
+    environment:
+      APP_ENV: production
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  db:
+    <<: *runtime
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: dewaloker
+      POSTGRES_USER: dewaloker
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in production.env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "dewaloker", "-d", "dewaloker"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+volumes:
+  caddy_data:
+  caddy_config:
+  postgres_data:

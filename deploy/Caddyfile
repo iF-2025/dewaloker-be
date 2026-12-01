@@ -1,0 +1,12 @@
+asah.boysteven.com {
+	encode zstd gzip
+
+	@backend path /api/v1 /api/v1/* /health/live /health/ready
+	handle @backend {
+		reverse_proxy be:8080
+	}
+
+	handle {
+		reverse_proxy fe:3000
+	}
+}
