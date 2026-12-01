@@ -1,73 +1,52 @@
 # Dewaloker Backend
 
-Starter REST API dengan Go 1.27.4, Gin, GORM, dan PostgreSQL. Menyediakan konfigurasi environment, connection pool, CORS eksplisit, logging JSON, request ID, graceful shutdown, dan client layanan AI dengan timeout. Belum ada fitur domain, autentikasi, atau migrasi tabel produk.
+API Go/Gin menyimpan sumber, draf, kutipan hasil ekstraksi, revisi, dan persetujuan di PostgreSQL. Layanan FastAPI menangani OCR dan ekstraksi. Aplikasi menyetujui draf di ruang kerja admin.
 
-## Menjalankan seluruh stack
+## Instalasi lokal
 
-Clone dewaloker-fe, dewaloker-be, dan dewaloker-ai pada direktori sejajar. Dari folder ini:
+Clone dewaloker-fe, dewaloker-be, dan dewaloker-ai sebagai folder sejajar. Di dewaloker-be buat .env dari .env.example. Untuk membuat hash bcrypt interaktif, gunakan Apache htpasswd atau jalankan versi Docker berikut.
+
+```sh
+docker run --rm -it httpd:2.4-alpine htpasswd -nBC 12 admin
+```
+
+Salin bagian setelah **admin:** ke ADMIN_PASSWORD_HASH dengan tanda kutip tunggal. Pertahankan ADMIN_USERNAME=admin atau sesuaikan dengan akun yang dibuat. Kredensial akun memakai kata sandi yang dimasukkan ke htpasswd. Saat menjalankan lewat Docker Compose, koneksi internal PostgreSQL dan FastAPI ditetapkan oleh compose.yaml.
 
 ```sh
 docker compose up --build
 ```
 
-Compose menjalankan PostgreSQL pada localhost:5432, backend pada localhost:8080, dan AI pada localhost:8000. Backend menunggu health check database dan AI. Data PostgreSQL disimpan pada volume. Kredensial default Compose hanya untuk pengembangan lokal; jangan gunakan sebagai konfigurasi produksi. Jalankan frontend secara terpisah pada localhost:3000.
+Jalankan frontend mengikuti README dewaloker-fe, lalu buka http://localhost:3000. Untuk menjalankan Go langsung, aktifkan PostgreSQL dan AI, set DATABASE_URL dan AI_BASE_URL di .env, lalu gunakan go run ./cmd/api. CORS_ORIGINS harus memuat origin frontend secara eksplisit. Set POSTGRES_HOST_PORT jika port 5432 sudah dipakai dan koneksi PostgreSQL dari host diperlukan.
 
-## Menjalankan Go secara lokal
+## Kontrak HTTP
 
-```sh
-cp .env.example .env
-docker compose up -d db ai
-go mod download
-go run ./cmd/api
-```
-
-Toolchain minimum tercatat di go.mod. Go dengan GOTOOLCHAIN=auto akan mengambil versi yang dibutuhkan. Pastikan AI_BASE_URL mengarah ke alamat AI yang dapat dijangkau proses Go. Untuk menjalankan hanya server tanpa PostgreSQL, biarkan DATABASE_URL kosong. Pada mode tersebut /health/ready memberi HTTP 503 dan status database unavailable. DATABASE_URL wajib diisi pada APP_ENV=production.
-
-Environment utama:
-
-| Variabel | Fungsi |
+| Metode dan jalur | Kegunaan |
 | --- | --- |
-| APP_ENV | development, test, atau production |
-| HTTP_ADDR | Alamat listener, default :8080 |
-| DATABASE_URL | DSN PostgreSQL |
-| CORS_ORIGINS | Daftar origin eksplisit, dipisahkan koma |
-| AI_BASE_URL | Alamat layanan FastAPI |
-| AI_TIMEOUT | Timeout AI, default 2s, maksimal 30s |
-| DB_MAX_OPEN_CONNS | Batas koneksi database |
-| DB_MAX_IDLE_CONNS | Batas koneksi idle |
+| POST /api/v1/session | JSON username dan password. Mengembalikan cookie sesi HttpOnly. |
+| GET /api/v1/session | Mengembalikan pengguna yang aktif. |
+| DELETE /api/v1/session | Mencabut sesi aktif. |
+| GET /api/v1/drafts | Daftar dengan filter status, q, dan page. Maksimal 25 item per halaman. |
+| POST /api/v1/drafts | Body text/plain, image/jpeg, atau image/png. Header X-Idempotency-Key berisi UUID. Nama gambar opsional lewat parameter name. |
+| GET /api/v1/drafts/{id} | Draf, kutipan, penanda validasi, dan hingga lima kemiripan. |
+| GET /api/v1/drafts/{id}/poster | Berkas JPG atau PNG yang tersimpan. |
+| PUT /api/v1/drafts/{id} | Simpan JSON fields dan revision. |
+| POST /api/v1/drafts/{id}/approve | Validasi ulang fields dan revision, kemudian simpan persetujuan. |
 
-Variabel environment proses mengalahkan file .env. CORS wildcard ditolak. Trusted proxy dinonaktifkan; sesuaikan dengan proxy deployment yang memang dipercaya jika dibutuhkan. Aplikasi tidak mencetak DSN atau body request ke log.
+Fields memakai enam kunci position, company, location, requirements, deadline, dan application. Deadline berupa YYYY-MM-DD. Application memerlukan email, URL, nomor telepon, atau alamat penyerahan yang jelas. Error mengandung code dan message dalam objek error. Persetujuan yang gagal validasi mengembalikan HTTP 422 dengan error.issues, sedangkan revisi yang tertinggal mendapat HTTP 409. Peringatan duplikasi adalah bahan tinjauan admin.
 
-## Endpoint
+Sesi berlangsung delapan jam. Cookie memakai Secure pada konfigurasi production. Endpoint kesehatan /health/live, /health/ready, dan /api/v1/status tetap tersedia untuk pemeriksaan layanan.
 
-| Endpoint | Perilaku |
-| --- | --- |
-| GET /health/live | HTTP 200 selama server berjalan |
-| GET /health/ready | HTTP 200 jika PostgreSQL dapat dijangkau, 503 jika tidak |
-| GET /api/v1/meta | Identitas dan versi service |
-| GET /api/v1/status | Status backend, database, dan layanan AI |
+## Skema dan pemeriksaan
 
-Status gabungan selalu mengembalikan kontrak JSON berisi tiga service. Kegagalan dependency ditandai unavailable. AI dianggap terhubung hanya jika endpoint readiness mengembalikan identitas dewaloker-ai dan status ok. Readiness AI pada starter belum menjamin tersedianya model inferensi.
-
-## Struktur
-
-- cmd/api: bootstrap dan lifecycle HTTP server.
-- internal/config: parsing serta validasi environment.
-- internal/database: koneksi GORM PostgreSQL dan connection pool.
-- internal/aiclient: HTTP client untuk layanan AI.
-- internal/httpapi: router, middleware, dan health handler.
-
-Tambahkan model, repository, service, handler, dan migrasi eksplisit ketika fitur domain ditentukan. Starter tidak menjalankan AutoMigrate saat server mulai.
-
-## Pengujian
+- Drafts menyimpan id, kunci idempotensi, hash input, enam isian JSONB, kutipan awal, peringatan, teks sumber, poster, status, revisi, serta waktu pembuatan, pembaruan, dan persetujuan.
+- Sessions menyimpan hash token, versi kredensial akun, dan waktu kedaluwarsa.
+- Migrasi sebagian besar bersifat aditif dan dijalankan dengan PostgreSQL advisory lock saat startup.
+- Kegagalan ekstraksi tetap memungkinkan admin menyimpan draf dan mengisi kolom manual.
 
 ```sh
 go vet ./...
 go test ./...
-go build -o bin/api ./cmd/api
 docker compose config --quiet
 ```
 
-Gunakan `go test -race -cover ./...` pada lingkungan dengan C compiler yang mendukung race detector. Unit test mencakup konfigurasi, CORS, readiness, dependency failure, respons AI, dan timeout. GORM diuji dengan sqlmock; set TEST_DATABASE_URL untuk menjalankan pengujian koneksi PostgreSQL nyata. GitHub Actions menyediakan PostgreSQL 17, menjalankan pengujian integrasi dengan race detector, dan membangun Dockerfile.
-
-Docker daemon lokal belum aktif saat pengerjaan, sehingga menjalankan Compose secara penuh dan build container diverifikasi melalui CI jika runner tersedia. Compose sudah diperiksa secara statis dengan docker compose config.
+Set TEST_DATABASE_URL ke PostgreSQL uji untuk menjalankan tes integrasi sesi, duplikasi, idempotensi, dan persetujuan. Untuk rilis via VPS, lihat [konfigurasi deploy](deploy/README.md).

@@ -18,6 +18,8 @@ type Config struct {
 	AITimeout   time.Duration
 	DBMaxOpen   int
 	DBMaxIdle   int
+	AdminUser   string
+	AdminHash   string
 }
 
 func Load() (Config, error) {
@@ -26,6 +28,8 @@ func Load() (Config, error) {
 		HTTPAddr:    value("HTTP_ADDR", ":8080"),
 		DatabaseURL: os.Getenv("DATABASE_URL"),
 		AIBaseURL:   value("AI_BASE_URL", "http://localhost:8000"),
+		AdminUser:   strings.TrimSpace(os.Getenv("ADMIN_USERNAME")),
+		AdminHash:   strings.TrimSpace(os.Getenv("ADMIN_PASSWORD_HASH")),
 	}
 	for _, origin := range strings.Split(value("CORS_ORIGINS", "http://localhost:3000"), ",") {
 		origin = strings.TrimSpace(origin)

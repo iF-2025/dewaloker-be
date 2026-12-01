@@ -7,7 +7,7 @@ services:
       POSTGRES_USER: dewaloker
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dewaloker}
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -33,6 +33,8 @@ services:
       DATABASE_URL: postgres://dewaloker:${POSTGRES_PASSWORD:-dewaloker}@db:5432/dewaloker?sslmode=disable
       CORS_ORIGINS: http://localhost:3000
       AI_BASE_URL: http://ai:8000
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:-}
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:

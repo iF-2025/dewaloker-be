@@ -1,0 +1,147 @@
+package vacancy
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/iF-2025/dewaloker-be/internal/config"
+	"github.com/iF-2025/dewaloker-be/internal/database"
+	"golang.org/x/crypto/bcrypt"
+)
+
+type fixedExtractor struct{}
+
+func (fixedExtractor) Extract(_ context.Context, _ string, input []byte) (Extraction, error) {
+	var body struct {
+		Text string
+	}
+	if err := json.Unmarshal(input, &body); err != nil {
+		return Extraction{}, err
+	}
+	return Extraction{SourceText: body.Text, Method: "segment-classifier", Fields: map[string]Evidence{
+		"position":     {"Staf Gudang", "Posisi: Staf Gudang"},
+		"company":      {"PT Rekaan", "Perusahaan: PT Rekaan"},
+		"location":     {"Surabaya", "Lokasi: Surabaya"},
+		"requirements": {}, "deadline": {}, "application": {},
+	}}, nil
+}
+
+func TestReviewWorkflow(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL is required")
+	}
+	probe := config.Config{DatabaseURL: dsn, DBMaxOpen: 4, DBMaxIdle: 2}
+	control, err := database.Open(probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema := "vacancy_test_" + randomToken()[:16]
+	if err := control.Exec("CREATE SCHEMA " + schema).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		control.Exec("DROP SCHEMA " + schema + " CASCADE")
+		conn, _ := control.DB()
+		_ = conn.Close()
+	})
+	parsed, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := parsed.Query()
+	options.Set("search_path", schema)
+	parsed.RawQuery = options.Encode()
+	probe.DatabaseURL = parsed.String()
+	db, err := database.Open(probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		conn, _ := db.DB()
+		_ = conn.Close()
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := Migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+
+	hash, err := bcrypt.GenerateFromPassword([]byte("test-password"), bcrypt.DefaultCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := gin.New()
+	Register(router.Group("/api/v1"), db, fixedExtractor{}, Credentials{Username: "admin", PasswordHash: string(hash)})
+	var cookie *http.Cookie
+	send := func(method, route, contentType string, body []byte, key string, want int) []byte {
+		t.Helper()
+		req := httptest.NewRequest(method, "/api/v1"+route, bytes.NewReader(body))
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		}
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		if key != "" {
+			req.Header.Set("X-Idempotency-Key", key)
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("%s %s returned %d: %s", method, route, w.Code, w.Body.String())
+		}
+		if cookies := w.Result().Cookies(); len(cookies) > 0 && cookies[0].MaxAge > 0 {
+			cookie = cookies[0]
+		}
+		return w.Body.Bytes()
+	}
+
+	send("GET", "/drafts", "", nil, "", 401)
+	send("POST", "/session", "application/json", []byte(`{"username":"admin","password":"test-password"}`), "", 200)
+	const id = "11111111-2222-4333-8444-555555555555"
+	const another = "11111111-2222-4333-8444-666666666666"
+	const fallback = "11111111-2222-4333-8444-777777777777"
+	text := []byte("Posisi: Staf Gudang\nPerusahaan: PT Rekaan\nLokasi: Surabaya")
+	send("POST", "/drafts", "text/plain", text, id, 201)
+	send("POST", "/drafts", "text/plain", text, id, 200)
+	send("POST", "/drafts", "text/plain", []byte("Different source"), id, 409)
+	result := send("POST", "/drafts", "text/plain", text, another, 201)
+	var duplicate Detail
+	if err := json.Unmarshal(result, &duplicate); err != nil || len(duplicate.Duplicates) != 1 || duplicate.Duplicates[0].ID != id {
+		t.Fatalf("unexpected duplicate response: %s", result)
+	}
+	result = send("POST", "/drafts", "text/plain", []byte("Materi untuk diperiksa manual"), fallback, 201)
+	var manual Detail
+	if err := json.Unmarshal(result, &manual); err != nil || len(manual.Warnings) != 1 ||
+		manual.Fields["position"] != "" || manual.SourceText != "Materi untuk diperiksa manual" {
+		t.Fatalf("unsupported extraction must leave a recoverable draft: %s", result)
+	}
+	send("POST", "/drafts/"+id+"/approve", "application/json", []byte(`{"fields":{},"revision":1}`), "", 422)
+	body := []byte(`{"fields":{"position":"Staf Gudang","company":"PT Rekaan","location":"Surabaya","requirements":"Lulusan SMA","deadline":"2026-12-31","application":"Kirim ke kerja@rekaan.example"},"revision":1}`)
+	result = send("POST", "/drafts/"+id+"/approve", "application/json", body, "", 200)
+	var approved Detail
+	if err := json.Unmarshal(result, &approved); err != nil || approved.Status != approvedStatus || approved.ApprovedAt == nil {
+		t.Fatalf("unexpected approval response: %s", result)
+	}
+	send("POST", "/drafts/"+id+"/approve", "application/json", body, "", 200)
+	send("PUT", "/drafts/"+id, "application/json", body, "", 409)
+	send("GET", "/drafts/"+id, "", nil, "", 200)
+	send("DELETE", "/session", "", nil, "", 204)
+	send("GET", "/drafts/"+id, "", nil, "", 401)
+}
+
+func TestValidationRejectsInvalidDateAndMissingDestination(t *testing.T) {
+	issues := inspect(Fields{"deadline": "2026-02-29", "application": "Kirim CV segera"})
+	if len(issues) != 6 || issues[4].Code != "invalid_date" || issues[5].Code != "missing_destination" {
+		t.Fatalf("unexpected issues: %+v", issues)
+	}
+}

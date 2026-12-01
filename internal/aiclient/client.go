@@ -1,17 +1,63 @@
 package aiclient
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"time"
+
+	"github.com/iF-2025/dewaloker-be/internal/vacancy"
 )
 
 type Client struct {
 	baseURL string
 	http    *http.Client
+}
+
+func (c *Client) Extract(ctx context.Context, contentType string, data []byte) (vacancy.Extraction, error) {
+	ctx, cancel := context.WithTimeout(ctx, 67*time.Second)
+	defer cancel()
+	var result vacancy.Extraction
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/api/v1/extract", bytes.NewReader(data))
+	if err != nil {
+		return result, err
+	}
+	request.Header.Set("Content-Type", contentType)
+	client := *c.http
+	client.Timeout = 0
+	response, err := client.Do(request)
+	if err != nil {
+		return result, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode == http.StatusUnprocessableEntity {
+		var invalid struct {
+			Detail struct{ Code string }
+		}
+		if json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&invalid) == nil &&
+			invalid.Detail.Code == "multiple_vacancies" {
+			return result, vacancy.ErrMultipleVacancies
+		}
+		if contentType != "application/json" {
+			return result, vacancy.ErrInvalidPoster
+		}
+	}
+	if response.StatusCode != http.StatusOK {
+		return result, fmt.Errorf("extraction returned %d", response.StatusCode)
+	}
+	decoder := json.NewDecoder(io.LimitReader(response.Body, 512*1024))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&result); err != nil {
+		return result, err
+	}
+	if !errors.Is(decoder.Decode(new(any)), io.EOF) {
+		return result, errors.New("unexpected content after extraction")
+	}
+	return result, nil
 }
 
 func New(baseURL string, timeout time.Duration) *Client {

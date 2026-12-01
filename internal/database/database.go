@@ -2,6 +2,8 @@ package database
 
 import (
 	"context"
+	"log"
+	"os"
 	"time"
 
 	"github.com/iF-2025/dewaloker-be/internal/config"
@@ -13,7 +15,9 @@ import (
 func Open(cfg config.Config) (*gorm.DB, error) {
 	db, err := gorm.Open(postgres.Open(cfg.DatabaseURL), &gorm.Config{
 		DisableAutomaticPing: true,
-		Logger:               logger.Default.LogMode(logger.Warn),
+		Logger: logger.New(log.New(os.Stderr, "", log.LstdFlags), logger.Config{
+			LogLevel: logger.Warn, ParameterizedQueries: true, IgnoreRecordNotFoundError: true,
+		}),
 	})
 	if err != nil {
 		return nil, err
