@@ -57,4 +57,10 @@ GET /api/v1/jobs dan GET /api/v1/jobs/{id} mengembalikan lowongan terbit yang ma
 
 POST /api/v1/accounts membuat akun seeker atau hr. POST, GET, dan DELETE /api/v1/account/session mengelola cookie sesi publik. Akun HR mengakses /api/v1/hr/jobs untuk membuat dan mengubah lowongan sendiri. /api/v1/hr/poster mengisi rincian awal lewat OCR. Setiap lowongan publik memerlukan titik peta dan tujuan lamaran.
 
-POST /api/v1/account/cv-review memeriksa sesi sebelum meneruskan file hingga 5 MB ke FastAPI. Berkas dan hasil analisis diproses sementara. Skema market_accounts, market_sessions, dan market_jobs terpisah dari tabel review admin.
+POST /api/v1/account/cv-review memeriksa sesi sebelum meneruskan file hingga 5 MB ke FastAPI. Berkas diproses sementara. Rekomendasi memakai kata kunci keterampilan dari hasil CV dan persyaratan lowongan aktif.
+
+## Dasbor pelamar dan HR
+
+Pelamar dapat menyimpan keterampilan melalui PUT /api/v1/account/skills dan melihat rekomendasi serta riwayat di GET /api/v1/account/candidate-dashboard. POST /api/v1/jobs/{id}/applications mengirim lamaran, dengan pilihan share_skills untuk membagikan keterampilan yang cocok. GET /api/v1/hr/applications menampilkan lamaran milik pemilik lowongan dan jumlah kecocokan baru. HR menandai lamaran dibaca melalui PUT /api/v1/hr/applications/{id}/read.
+
+Pengguna yang sudah masuk bisa mencari dan mengikuti akun dari /api/v1/people. Chat langsung disimpan per pasangan akun dan hanya bisa dibaca serta ditulis oleh peserta. GET dan POST /api/v1/chat/threads/{id}/messages mendukung riwayat dan pengiriman pesan.

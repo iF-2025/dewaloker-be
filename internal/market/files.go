@@ -110,6 +110,6 @@ func (h *server) cvReview(c *gin.Context) {
 	case err != nil:
 		fail(c, 503, "Analisis CV belum selesai. Coba lagi sebentar.")
 	default:
-		c.JSON(200, result)
+		h.finishReview(c, result)
 	}
 }

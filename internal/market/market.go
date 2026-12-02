@@ -26,7 +26,7 @@ const (
 )
 
 type Account struct {
-	ID           string    `gorm:"size:26;primaryKey" json:"-"`
+	ID           string    `gorm:"size:26;primaryKey" json:"id"`
 	Name         string    `gorm:"size:100;not null" json:"name"`
 	Email        string    `gorm:"size:254;uniqueIndex;not null" json:"email"`
 	PasswordHash string    `gorm:"size:60;not null" json:"-"`
@@ -73,7 +73,8 @@ func Migrate(ctx context.Context, db *gorm.DB) error {
 		if err := tx.Exec("SELECT pg_advisory_xact_lock(426059)").Error; err != nil {
 			return err
 		}
-		return tx.AutoMigrate(&Account{}, &Session{}, &Job{})
+		return tx.AutoMigrate(&Account{}, &Session{}, &Job{}, &CandidateProfile{}, &Application{},
+			&Follow{}, &Thread{}, &Message{})
 	})
 }
 
@@ -105,6 +106,25 @@ func Register(api *gin.RouterGroup, db *gorm.DB, model Model, origins []string, 
 	private.GET("/account/session", func(c *gin.Context) { c.JSON(200, currentAccount(c)) })
 	private.DELETE("/account/session", h.logout)
 	private.POST("/account/cv-review", h.cvReview)
+	private.GET("/people", h.people)
+	private.PUT("/people/:id/follow", h.follow)
+	private.DELETE("/people/:id/follow", h.unfollow)
+	private.POST("/people/:id/thread", h.openThread)
+	private.GET("/chat/threads", h.threads)
+	private.GET("/chat/threads/:id/messages", h.messages)
+	private.POST("/chat/threads/:id/messages", h.sendMessage)
+	candidate := private.Group("", func(c *gin.Context) {
+		if currentAccount(c).Role != seekerRole {
+			fail(c, 403, "Gunakan akun pencari kerja untuk mengirim lamaran.")
+			c.Abort()
+			return
+		}
+		c.Next()
+	})
+	candidate.GET("/account/candidate-dashboard", h.candidateDashboard)
+	candidate.PUT("/account/skills", h.saveSkills)
+	candidate.POST("/jobs/:id/applications", h.apply)
+	candidate.GET("/jobs/:id/applications/me", h.myApplication)
 	hr := private.Group("/hr", func(c *gin.Context) {
 		if currentAccount(c).Role != hrRole {
 			fail(c, 403, "Gunakan akun HR untuk mengelola lowongan.")
@@ -117,6 +137,8 @@ func Register(api *gin.RouterGroup, db *gorm.DB, model Model, origins []string, 
 	hr.POST("/jobs", h.createJob)
 	hr.PUT("/jobs/:id", h.updateJob)
 	hr.POST("/poster", h.readPoster)
+	hr.GET("/applications", h.hrApplications)
+	hr.PUT("/applications/:id/read", h.readApplication)
 }
 
 func fail(c *gin.Context, status int, message string) {
