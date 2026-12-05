@@ -23,8 +23,8 @@ type Thread struct {
 func (Thread) TableName() string { return "market_threads" }
 
 type Message struct {
-	ID        int64     `gorm:"primaryKey" json:"id"`
-	ThreadID  string    `gorm:"size:26;not null;index;uniqueIndex:market_message_once" json:"-"`
+	ID        int64     `gorm:"primaryKey;index:idx_market_messages_thread_id_desc,priority:2,sort:desc" json:"id"`
+	ThreadID  string    `gorm:"size:26;not null;index;uniqueIndex:market_message_once;index:idx_market_messages_thread_id_desc,priority:1" json:"-"`
 	SenderID  string    `gorm:"size:26;not null;uniqueIndex:market_message_once" json:"sender_id"`
 	RequestID string    `gorm:"size:36;not null;uniqueIndex:market_message_once" json:"-"`
 	Body      string    `gorm:"not null" json:"body"`

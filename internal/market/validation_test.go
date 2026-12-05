@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm/schema"
 )
 
 func TestValidRecordID(t *testing.T) {
@@ -82,4 +84,35 @@ func TestFailFastInvalidRouteIDsAvoidDatabase(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestCompositeSchemaIndexes(t *testing.T) {
+	checkIndex := func(model any, indexName string, wantCols []string) {
+		t.Helper()
+		s, err := schema.Parse(model, &sync.Map{}, schema.NamingStrategy{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var idx *schema.Index
+		for _, candidate := range s.ParseIndexes() {
+			if candidate.Name == indexName {
+				idx = candidate
+				break
+			}
+		}
+		if idx == nil {
+			t.Fatalf("missing index %q on %s", indexName, s.Table)
+		}
+		if len(idx.Fields) != len(wantCols) {
+			t.Fatalf("index %q has %d fields, want %d", indexName, len(idx.Fields), len(wantCols))
+		}
+		for i, col := range wantCols {
+			if idx.Fields[i].DBName != col {
+				t.Errorf("index %q field[%d] = %q, want %q", indexName, i, idx.Fields[i].DBName, col)
+			}
+		}
+	}
+	checkIndex(&Message{}, "idx_market_messages_thread_id_desc", []string{"thread_id", "id"})
+	checkIndex(&Job{}, "idx_market_jobs_public_order", []string{"status", "published_at", "id"})
+	checkIndex(&Job{}, "idx_market_jobs_owner_order", []string{"owner_id", "updated_at", "id"})
 }

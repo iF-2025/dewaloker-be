@@ -30,7 +30,7 @@ type Issue struct {
 }
 
 type Draft struct {
-	ID             string              `gorm:"primaryKey;size:36" json:"id"`
+	ID             string              `gorm:"primaryKey;size:36;index:idx_drafts_updated_order,priority:2,sort:desc" json:"id"`
 	IdempotencyKey string              `gorm:"uniqueIndex;size:36;not null" json:"-"`
 	InputHash      string              `gorm:"size:64;not null" json:"-"`
 	Fields         Fields              `gorm:"serializer:json;type:jsonb;not null" json:"fields"`
@@ -43,7 +43,7 @@ type Draft struct {
 	Status         string              `gorm:"size:10;not null;index;check:status IN ('draft','approved')" json:"status"`
 	Revision       int                 `gorm:"not null" json:"revision"`
 	CreatedAt      time.Time           `gorm:"index" json:"created_at"`
-	UpdatedAt      time.Time           `json:"updated_at"`
+	UpdatedAt      time.Time           `gorm:"index:idx_drafts_updated_order,priority:1,sort:desc" json:"updated_at"`
 	ApprovedAt     *time.Time          `json:"approved_at"`
 }
 

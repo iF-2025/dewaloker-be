@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/iF-2025/dewaloker-be/internal/config"
 	"github.com/iF-2025/dewaloker-be/internal/database"
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm/schema"
 )
 
 type fixedExtractor struct{}
@@ -178,5 +180,22 @@ func TestTrustedMutationMiddlewareIsScopedToVacancyGroup(t *testing.T) {
 	router.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected sibling route to remain isolated, got %d", w.Code)
+	}
+}
+
+func TestDraftUpdatedOrderIndex(t *testing.T) {
+	s, err := schema.Parse(&Draft{}, &sync.Map{}, schema.NamingStrategy{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var idx *schema.Index
+	for _, candidate := range s.ParseIndexes() {
+		if candidate.Name == "idx_drafts_updated_order" {
+			idx = candidate
+			break
+		}
+	}
+	if idx == nil || len(idx.Fields) != 2 || idx.Fields[0].DBName != "updated_at" || idx.Fields[1].DBName != "id" {
+		t.Fatalf("unexpected idx_drafts_updated_order definition: %+v", idx)
 	}
 }

@@ -32,14 +32,14 @@ type JobFields struct {
 }
 
 type Job struct {
-	ID      string `gorm:"size:36;primaryKey" json:"id"`
-	OwnerID string `gorm:"size:26;index;not null" json:"-"`
+	ID      string `gorm:"size:36;primaryKey;index:idx_market_jobs_public_order,priority:3,sort:desc;index:idx_market_jobs_owner_order,priority:3,sort:desc" json:"id"`
+	OwnerID string `gorm:"size:26;index;index:idx_market_jobs_owner_order,priority:1;not null" json:"-"`
 	JobFields
-	Status      string     `gorm:"size:10;index;not null;check:market_job_status,status IN ('draft','published')" json:"status"`
+	Status      string     `gorm:"size:10;index;index:idx_market_jobs_public_order,priority:1;not null;check:market_job_status,status IN ('draft','published')" json:"status"`
 	Revision    int        `gorm:"not null" json:"revision"`
 	CreatedAt   time.Time  `json:"created_at"`
-	UpdatedAt   time.Time  `json:"updated_at"`
-	PublishedAt *time.Time `gorm:"index" json:"published_at"`
+	UpdatedAt   time.Time  `gorm:"index:idx_market_jobs_owner_order,priority:2,sort:desc" json:"updated_at"`
+	PublishedAt *time.Time `gorm:"index;index:idx_market_jobs_public_order,priority:2,sort:desc" json:"published_at"`
 }
 
 func (Job) TableName() string { return "market_jobs" }
