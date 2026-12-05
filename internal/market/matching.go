@@ -225,6 +225,10 @@ func (h *server) candidateDashboard(c *gin.Context) {
 }
 
 func (h *server) myApplication(c *gin.Context) {
+	if !jobID.MatchString(c.Param("id")) {
+		c.JSON(200, nil)
+		return
+	}
 	var result Application
 	err := h.db.WithContext(c.Request.Context()).Take(&result, "job_id = ? AND candidate_id = ?", c.Param("id"), currentAccount(c).ID).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -340,6 +344,10 @@ func (h *server) hrApplications(c *gin.Context) {
 }
 
 func (h *server) readApplication(c *gin.Context) {
+	if !validRecordID(c.Param("id")) {
+		fail(c, 404, "Lamaran tidak ditemukan.")
+		return
+	}
 	db := h.db.WithContext(c.Request.Context())
 	jobIDs := db.Model(&Job{}).Select("id").Where("owner_id = ?", currentAccount(c).ID)
 	result := db.Model(&Application{}).Where("id = ? AND job_id IN (?)", c.Param("id"), jobIDs).

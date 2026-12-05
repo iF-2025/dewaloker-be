@@ -88,6 +88,10 @@ func (h *server) threads(c *gin.Context) {
 }
 
 func (h *server) thread(c *gin.Context) (Thread, bool) {
+	if !validRecordID(c.Param("id")) {
+		fail(c, 404, "Percakapan tidak ditemukan.")
+		return Thread{}, false
+	}
 	var record Thread
 	self := currentAccount(c).ID
 	err := h.db.WithContext(c.Request.Context()).Take(&record, "id = ? AND (first_id = ? OR second_id = ?)", c.Param("id"), self, self).Error

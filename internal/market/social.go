@@ -55,7 +55,7 @@ func (h *server) people(c *gin.Context) {
 
 func (h *server) target(c *gin.Context) (person, bool) {
 	id := c.Param("id")
-	if id == currentAccount(c).ID || len(id) != 26 {
+	if id == currentAccount(c).ID || !validRecordID(id) {
 		fail(c, 404, "Pengguna tidak ditemukan.")
 		return person{}, false
 	}
@@ -84,6 +84,10 @@ func (h *server) follow(c *gin.Context) {
 }
 
 func (h *server) unfollow(c *gin.Context) {
+	if !validRecordID(c.Param("id")) {
+		c.Status(204)
+		return
+	}
 	if err := h.db.WithContext(c.Request.Context()).Delete(&Follow{}, "follower_id = ? AND followed_id = ?", currentAccount(c).ID, c.Param("id")).Error; err != nil {
 		storageError(c)
 		return

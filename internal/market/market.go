@@ -164,3 +164,16 @@ func tokenHash(token string) string {
 }
 
 func newID() string { return rand.Text() }
+
+func validRecordID(id string) bool {
+	if len(id) != 26 {
+		return false
+	}
+	for i := range len(id) {
+		ch := id[i]
+		if !((ch >= 'A' && ch <= 'Z') || (ch >= '2' && ch <= '7')) {
+			return false
+		}
+	}
+	return true
+}

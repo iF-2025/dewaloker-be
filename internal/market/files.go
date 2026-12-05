@@ -54,7 +54,7 @@ func (h *server) readPoster(c *gin.Context) {
 		return
 	}
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(body))
-	if err != nil || mime != "image/"+format || cfg.Height <= 0 || cfg.Width > 20_000_000/cfg.Height {
+	if err != nil || mime != "image/"+format || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 20_000_000/cfg.Height {
 		fail(c, 422, "Pilih poster JPG atau PNG yang valid dengan resolusi maksimal 20 megapiksel.")
 		return
 	}

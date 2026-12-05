@@ -157,6 +157,10 @@ func (h *server) publicQuery(c *gin.Context) *gorm.DB {
 }
 
 func (h *server) publicJob(c *gin.Context) {
+	if !jobID.MatchString(c.Param("id")) {
+		fail(c, 404, "Lowongan tidak ditemukan.")
+		return
+	}
 	var result Job
 	err := h.publicQuery(c).Take(&result, "id = ?", c.Param("id")).Error
 	if jobError(c, err) {
@@ -221,6 +225,10 @@ func (h *server) updateJob(c *gin.Context) {
 	}
 	if message := validateJob(&input); message != "" {
 		fail(c, 422, message)
+		return
+	}
+	if !jobID.MatchString(c.Param("id")) {
+		fail(c, 404, "Lowongan tidak ditemukan.")
 		return
 	}
 	owner := currentAccount(c).ID

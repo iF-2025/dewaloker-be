@@ -221,7 +221,7 @@ func source(c *gin.Context) ([]byte, string, string, bool) {
 		return body, mimeType, "Teks lowongan", true
 	}
 	config, format, err := image.DecodeConfig(bytes.NewReader(body))
-	if err != nil || "image/"+format != mimeType || int64(config.Width)*int64(config.Height) > 20_000_000 {
+	if err != nil || "image/"+format != mimeType || config.Width <= 0 || config.Height <= 0 || config.Width > 20_000_000/config.Height {
 		fail(c, http.StatusUnprocessableEntity, "invalid_poster", "Pilih gambar JPG atau PNG yang valid dengan resolusi maksimal 20 megapiksel.")
 		return nil, "", "", false
 	}
