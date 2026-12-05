@@ -119,7 +119,7 @@ func (h *server) publicJobs(c *gin.Context) {
 	search, city, kind := strings.TrimSpace(c.Query("q")), strings.TrimSpace(c.Query("location")), c.Query("kind")
 	if err != nil || page < 1 || page > 10_000 || utf8.RuneCountInString(search) > 100 || utf8.RuneCountInString(city) > 100 ||
 		(kind != "" && !validKind(kind)) {
-		fail(c, 400, "Filter pencarian tidak valid.")
+		fail(c, 400, "invalid_filter", "Filter pencarian tidak valid.")
 		return
 	}
 	db := h.publicQuery(c)
@@ -158,7 +158,7 @@ func (h *server) publicQuery(c *gin.Context) *gorm.DB {
 
 func (h *server) publicJob(c *gin.Context) {
 	if !jobID.MatchString(c.Param("id")) {
-		fail(c, 404, "Lowongan tidak ditemukan.")
+		fail(c, 404, "job_not_found", "Lowongan tidak ditemukan.")
 		return
 	}
 	var result Job
@@ -172,7 +172,7 @@ func (h *server) publicJob(c *gin.Context) {
 func (h *server) ownJobs(c *gin.Context) {
 	page, err := strconv.Atoi(c.DefaultQuery("page", "1"))
 	if err != nil || page < 1 || page > 10_000 {
-		fail(c, 400, "Nomor halaman tidak valid.")
+		fail(c, 400, "invalid_page", "Nomor halaman tidak valid.")
 		return
 	}
 	const size = 25
@@ -188,11 +188,11 @@ func (h *server) ownJobs(c *gin.Context) {
 func (h *server) createJob(c *gin.Context) {
 	var input jobInput
 	if !readJSON(c, &input, 64*1024) || !jobID.MatchString(input.ID) {
-		fail(c, 400, "Permintaan lowongan tidak valid.")
+		fail(c, 400, "invalid_job", "Permintaan lowongan tidak valid.")
 		return
 	}
 	if message := validateJob(&input); message != "" {
-		fail(c, 422, message)
+		fail(c, 422, "invalid_job_fields", message)
 		return
 	}
 	owner := currentAccount(c).ID
@@ -220,15 +220,15 @@ func (h *server) createJob(c *gin.Context) {
 func (h *server) updateJob(c *gin.Context) {
 	var input jobInput
 	if !readJSON(c, &input, 64*1024) || input.Revision < 1 || (input.ID != "" && input.ID != c.Param("id")) {
-		fail(c, 400, "Permintaan perubahan lowongan tidak valid.")
+		fail(c, 400, "invalid_job", "Permintaan perubahan lowongan tidak valid.")
 		return
 	}
 	if message := validateJob(&input); message != "" {
-		fail(c, 422, message)
+		fail(c, 422, "invalid_job_fields", message)
 		return
 	}
 	if !jobID.MatchString(c.Param("id")) {
-		fail(c, 404, "Lowongan tidak ditemukan.")
+		fail(c, 404, "job_not_found", "Lowongan tidak ditemukan.")
 		return
 	}
 	owner := currentAccount(c).ID
@@ -238,7 +238,7 @@ func (h *server) updateJob(c *gin.Context) {
 		return
 	}
 	if result.Revision != input.Revision {
-		fail(c, 409, "Lowongan sudah berubah. Muat ulang daftar, lalu buka versi terbaru.")
+		fail(c, 409, "revision_conflict", "Lowongan sudah berubah. Muat ulang daftar, lalu buka versi terbaru.")
 		return
 	}
 	if input.Status == "draft" {
@@ -255,7 +255,7 @@ func (h *server) updateJob(c *gin.Context) {
 		return
 	}
 	if write.RowsAffected == 0 {
-		fail(c, 409, "Lowongan sudah berubah. Muat ulang daftar, lalu buka versi terbaru.")
+		fail(c, 409, "revision_conflict", "Lowongan sudah berubah. Muat ulang daftar, lalu buka versi terbaru.")
 		return
 	}
 	c.JSON(200, result)
@@ -266,7 +266,7 @@ func jobError(c *gin.Context, err error) bool {
 		return false
 	}
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		fail(c, 404, "Lowongan tidak ditemukan.")
+		fail(c, 404, "job_not_found", "Lowongan tidak ditemukan.")
 	} else {
 		storageError(c)
 	}

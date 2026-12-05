@@ -150,7 +150,7 @@ func (h *server) finishReview(c *gin.Context, result json.RawMessage) {
 	var skills []string
 	if err := json.Unmarshal(result, &content); err != nil || content == nil ||
 		json.Unmarshal(content["skills"], &skills) != nil {
-		fail(c, 503, "Hasil analisis belum tersedia. Coba lagi sebentar.")
+		fail(c, 503, "cv_review_unavailable", "Hasil analisis belum tersedia. Coba lagi sebentar.")
 		return
 	}
 	recommendations, err := h.recommendations(c, normalizedSkills(skills))
@@ -183,7 +183,7 @@ func (h *server) saveSkills(c *gin.Context) {
 		Skills []string `json:"skills"`
 	}
 	if !readJSON(c, &input, 8192) || input.Skills == nil || len(input.Skills) > 100 {
-		fail(c, 400, "Data keterampilan belum valid.")
+		fail(c, 400, "invalid_skills", "Data keterampilan belum valid.")
 		return
 	}
 	profile := CandidateProfile{
@@ -203,7 +203,7 @@ func (h *server) saveSkills(c *gin.Context) {
 func (h *server) candidateDashboard(c *gin.Context) {
 	page, err := pageNumber(c)
 	if err != nil {
-		fail(c, 400, "Nomor halaman tidak valid.")
+		fail(c, 400, "invalid_page", "Nomor halaman tidak valid.")
 		return
 	}
 	profile, err := h.skillProfile(c)
@@ -245,7 +245,7 @@ func (h *server) apply(c *gin.Context) {
 		ShareSkills bool `json:"share_skills"`
 	}
 	if !readJSON(c, &input, 1024) || !jobID.MatchString(c.Param("id")) {
-		fail(c, 400, "Permintaan lamaran tidak valid.")
+		fail(c, 400, "invalid_application", "Permintaan lamaran tidak valid.")
 		return
 	}
 	var existing Application
@@ -321,7 +321,7 @@ func pageNumber(c *gin.Context) (int, error) {
 func (h *server) hrApplications(c *gin.Context) {
 	page, err := pageNumber(c)
 	if err != nil {
-		fail(c, 400, "Nomor halaman tidak valid.")
+		fail(c, 400, "invalid_page", "Nomor halaman tidak valid.")
 		return
 	}
 	db := h.applicationQuery(c).Where("market_jobs.owner_id = ?", currentAccount(c).ID)
@@ -345,7 +345,7 @@ func (h *server) hrApplications(c *gin.Context) {
 
 func (h *server) readApplication(c *gin.Context) {
 	if !validRecordID(c.Param("id")) {
-		fail(c, 404, "Lamaran tidak ditemukan.")
+		fail(c, 404, "application_not_found", "Lamaran tidak ditemukan.")
 		return
 	}
 	db := h.db.WithContext(c.Request.Context())
@@ -355,7 +355,7 @@ func (h *server) readApplication(c *gin.Context) {
 	if result.Error != nil {
 		storageError(c)
 	} else if result.RowsAffected == 0 {
-		fail(c, 404, "Lamaran tidak ditemukan.")
+		fail(c, 404, "application_not_found", "Lamaran tidak ditemukan.")
 	} else {
 		c.Status(204)
 	}

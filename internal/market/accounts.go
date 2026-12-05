@@ -28,7 +28,7 @@ func (h *server) register(c *gin.Context) {
 		Role     string `json:"role"`
 	}
 	if !readJSON(c, &input, 8192) {
-		fail(c, 400, "Periksa data pendaftaran akun.")
+		fail(c, 400, "invalid_registration", "Periksa data pendaftaran akun.")
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(input.Email))
@@ -37,11 +37,11 @@ func (h *server) register(c *gin.Context) {
 	if err != nil || address.Address != email || len(email) > 254 ||
 		name == "" || utf8.RuneCountInString(name) > 100 || strings.ContainsRune(name, 0) ||
 		(input.Role != seekerRole && input.Role != hrRole) {
-		fail(c, 422, "Isi nama, alamat email yang valid, dan pilih jenis akun.")
+		fail(c, 422, "invalid_account", "Isi nama, alamat email yang valid, dan pilih jenis akun.")
 		return
 	}
 	if len(input.Password) > 72 || utf8.RuneCountInString(input.Password) < 10 {
-		fail(c, 422, "Gunakan kata sandi minimal 10 karakter dan maksimal 72 byte.")
+		fail(c, 422, "invalid_password", "Gunakan kata sandi minimal 10 karakter dan maksimal 72 byte.")
 		return
 	}
 	if !h.admitAuth(c, "register:"+email) {
@@ -72,7 +72,7 @@ func (h *server) register(c *gin.Context) {
 		return err
 	})
 	if errors.Is(err, errEmailUsed) {
-		fail(c, 409, "Email sudah terdaftar. Masuk dengan akun tersebut.")
+		fail(c, 409, "email_taken", "Email sudah terdaftar. Masuk dengan akun tersebut.")
 		return
 	}
 	if err != nil {
@@ -91,7 +91,7 @@ func (h *server) login(c *gin.Context) {
 		Password string `json:"password"`
 	}
 	if !readJSON(c, &input, 8192) || len(input.Email) > 254 || len(input.Password) > 72 {
-		fail(c, 400, "Periksa email dan kata sandi.")
+		fail(c, 400, "invalid_login", "Periksa email dan kata sandi.")
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(input.Email))
@@ -112,7 +112,7 @@ func (h *server) login(c *gin.Context) {
 		hash = []byte(a.PasswordHash)
 	}
 	if bcrypt.CompareHashAndPassword(hash, []byte(input.Password)) != nil || err != nil {
-		fail(c, 401, "Email atau kata sandi salah.")
+		fail(c, 401, "invalid_credentials", "Email atau kata sandi salah.")
 		return
 	}
 	now := time.Now().UTC()
@@ -154,7 +154,7 @@ func (h *server) admitAuth(c *gin.Context, identity string) bool {
 	case h.authSlots <- struct{}{}:
 	default:
 		c.Header("Retry-After", "5")
-		fail(c, 503, "Layanan autentikasi sedang sibuk. Coba lagi sebentar.")
+		fail(c, 503, "auth_busy", "Layanan autentikasi sedang sibuk. Coba lagi sebentar.")
 		return false
 	}
 
@@ -164,7 +164,7 @@ func (h *server) admitAuth(c *gin.Context, identity string) bool {
 	}
 	<-h.authSlots
 	c.Header("Retry-After", strconv.Itoa(retryAfter))
-	fail(c, 429, "Terlalu banyak percobaan. Coba lagi sebentar.")
+	fail(c, 429, "rate_limited", "Terlalu banyak percobaan. Coba lagi sebentar.")
 	return false
 }
 
@@ -212,7 +212,7 @@ func (h *server) allowAttempt(identity string, now time.Time) (bool, int) {
 func (h *server) authenticate(c *gin.Context) {
 	token, err := c.Cookie(cookieName)
 	if err != nil || len(token) != 52 {
-		fail(c, 401, "Masuk untuk mengakses fitur ini.")
+		fail(c, 401, "session_required", "Masuk untuk mengakses fitur ini.")
 		c.Abort()
 		return
 	}
@@ -224,7 +224,7 @@ func (h *server) authenticate(c *gin.Context) {
 		Take(&a).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			fail(c, 401, "Sesi sudah berakhir. Masuk kembali.")
+			fail(c, 401, "session_expired", "Sesi sudah berakhir. Masuk kembali.")
 		} else {
 			storageError(c)
 		}

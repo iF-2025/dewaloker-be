@@ -85,14 +85,14 @@ func Register(api *gin.RouterGroup, db *gorm.DB, model Model, origins []string, 
 	}
 	group := api.Group("", func(c *gin.Context) {
 		if db == nil {
-			fail(c, 503, "Layanan sedang tidak tersedia. Coba lagi sebentar.")
+			fail(c, 503, "service_unavailable", "Layanan sedang tidak tersedia. Coba lagi sebentar.")
 			c.Abort()
 			return
 		}
 		method, origin := c.Request.Method, c.GetHeader("Origin")
 		unsafe := method != http.MethodGet && method != http.MethodHead && method != http.MethodOptions
 		if unsafe && ((origin != "" && !slices.Contains(origins, origin)) || c.GetHeader("Sec-Fetch-Site") == "cross-site") {
-			fail(c, 403, "Buka aplikasi dari alamat resminya.")
+			fail(c, 403, "invalid_origin", "Buka aplikasi dari alamat resminya.")
 			c.Abort()
 			return
 		}
@@ -115,7 +115,7 @@ func Register(api *gin.RouterGroup, db *gorm.DB, model Model, origins []string, 
 	private.POST("/chat/threads/:id/messages", h.sendMessage)
 	candidate := private.Group("", func(c *gin.Context) {
 		if currentAccount(c).Role != seekerRole {
-			fail(c, 403, "Gunakan akun pencari kerja untuk mengirim lamaran.")
+			fail(c, 403, "seeker_required", "Gunakan akun pencari kerja untuk mengirim lamaran.")
 			c.Abort()
 			return
 		}
@@ -127,7 +127,7 @@ func Register(api *gin.RouterGroup, db *gorm.DB, model Model, origins []string, 
 	candidate.GET("/jobs/:id/applications/me", h.myApplication)
 	hr := private.Group("/hr", func(c *gin.Context) {
 		if currentAccount(c).Role != hrRole {
-			fail(c, 403, "Gunakan akun HR untuk mengelola lowongan.")
+			fail(c, 403, "hr_required", "Gunakan akun HR untuk mengelola lowongan.")
 			c.Abort()
 			return
 		}
@@ -141,8 +141,8 @@ func Register(api *gin.RouterGroup, db *gorm.DB, model Model, origins []string, 
 	hr.PUT("/applications/:id/read", h.readApplication)
 }
 
-func fail(c *gin.Context, status int, message string) {
-	c.JSON(status, gin.H{"error": gin.H{"message": message}})
+func fail(c *gin.Context, status int, code, message string) {
+	c.JSON(status, gin.H{"error": gin.H{"code": code, "message": message}})
 }
 
 func readJSON(c *gin.Context, target any, max int64) bool {
@@ -155,7 +155,7 @@ func readJSON(c *gin.Context, target any, max int64) bool {
 }
 
 func storageError(c *gin.Context) {
-	fail(c, 503, "Penyimpanan belum bisa diakses. Coba lagi sebentar.")
+	fail(c, 503, "storage_unavailable", "Penyimpanan belum bisa diakses. Coba lagi sebentar.")
 }
 
 func tokenHash(token string) string {

@@ -68,7 +68,7 @@ func (h *server) openThread(c *gin.Context) {
 func (h *server) threads(c *gin.Context) {
 	page, err := pageNumber(c)
 	if err != nil {
-		fail(c, 400, "Nomor halaman tidak valid.")
+		fail(c, 400, "invalid_page", "Nomor halaman tidak valid.")
 		return
 	}
 	rows := []threadSummary{}
@@ -89,14 +89,14 @@ func (h *server) threads(c *gin.Context) {
 
 func (h *server) thread(c *gin.Context) (Thread, bool) {
 	if !validRecordID(c.Param("id")) {
-		fail(c, 404, "Percakapan tidak ditemukan.")
+		fail(c, 404, "thread_not_found", "Percakapan tidak ditemukan.")
 		return Thread{}, false
 	}
 	var record Thread
 	self := currentAccount(c).ID
 	err := h.db.WithContext(c.Request.Context()).Take(&record, "id = ? AND (first_id = ? OR second_id = ?)", c.Param("id"), self, self).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		fail(c, 404, "Percakapan tidak ditemukan.")
+		fail(c, 404, "thread_not_found", "Percakapan tidak ditemukan.")
 	} else if err != nil {
 		storageError(c)
 	}
@@ -128,7 +128,7 @@ func (h *server) messages(c *gin.Context) {
 	if value := c.Query("before"); value != "" {
 		before, err := strconv.ParseInt(value, 10, 64)
 		if err != nil || before < 1 {
-			fail(c, 400, "Posisi riwayat chat tidak valid.")
+			fail(c, 400, "invalid_cursor", "Posisi riwayat chat tidak valid.")
 			return
 		}
 		query = query.Where("id < ?", before)
@@ -154,12 +154,12 @@ func (h *server) sendMessage(c *gin.Context) {
 		Body string `json:"body"`
 	}
 	if !readJSON(c, &input, 16*1024) || !jobID.MatchString(input.ID) {
-		fail(c, 400, "Pesan belum valid.")
+		fail(c, 400, "invalid_message", "Pesan belum valid.")
 		return
 	}
 	input.Body = strings.TrimSpace(input.Body)
 	if input.Body == "" || utf8.RuneCountInString(input.Body) > 1500 || strings.ContainsRune(input.Body, 0) {
-		fail(c, 422, "Isi pesan hingga 1.500 karakter.")
+		fail(c, 422, "invalid_message_body", "Isi pesan hingga 1.500 karakter.")
 		return
 	}
 	user := currentAccount(c).ID

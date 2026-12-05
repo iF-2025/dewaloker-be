@@ -30,7 +30,7 @@ func (h *server) people(c *gin.Context) {
 	page, err := pageNumber(c)
 	q := strings.TrimSpace(c.Query("q"))
 	if err != nil || utf8.RuneCountInString(q) > 100 {
-		fail(c, 400, "Filter pengguna tidak valid.")
+		fail(c, 400, "invalid_filter", "Filter pengguna tidak valid.")
 		return
 	}
 	const size = 24
@@ -56,14 +56,14 @@ func (h *server) people(c *gin.Context) {
 func (h *server) target(c *gin.Context) (person, bool) {
 	id := c.Param("id")
 	if id == currentAccount(c).ID || !validRecordID(id) {
-		fail(c, 404, "Pengguna tidak ditemukan.")
+		fail(c, 404, "user_not_found", "Pengguna tidak ditemukan.")
 		return person{}, false
 	}
 	account := person{}
 	db := h.db.WithContext(c.Request.Context())
 	err := db.Model(&Account{}).Select("id", "name", "role").Where("id = ?", id).Take(&account).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		fail(c, 404, "Pengguna tidak ditemukan.")
+		fail(c, 404, "user_not_found", "Pengguna tidak ditemukan.")
 	} else if err != nil {
 		storageError(c)
 	}

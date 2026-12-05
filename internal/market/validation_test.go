@@ -1,6 +1,7 @@
 package market
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -52,18 +53,33 @@ func TestFailFastInvalidRouteIDsAvoidDatabase(t *testing.T) {
 		method string
 		path   string
 		status int
+		code   string
 	}{
-		{http.MethodGet, "/jobs/not-a-uuid", http.StatusNotFound},
-		{http.MethodGet, "/jobs/not-a-uuid/applications/me", http.StatusOK},
-		{http.MethodPut, "/hr/applications/invalid-id/read", http.StatusNotFound},
-		{http.MethodDelete, "/people/invalid-id/follow", http.StatusNoContent},
-		{http.MethodGet, "/chat/threads/invalid-id/messages", http.StatusNotFound},
+		{http.MethodGet, "/jobs/not-a-uuid", http.StatusNotFound, "job_not_found"},
+		{http.MethodGet, "/jobs/not-a-uuid/applications/me", http.StatusOK, ""},
+		{http.MethodPut, "/hr/applications/invalid-id/read", http.StatusNotFound, "application_not_found"},
+		{http.MethodDelete, "/people/invalid-id/follow", http.StatusNoContent, ""},
+		{http.MethodGet, "/chat/threads/invalid-id/messages", http.StatusNotFound, "thread_not_found"},
 	}
 	for _, tc := range cases {
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, httptest.NewRequest(tc.method, tc.path, nil))
 		if w.Code != tc.status {
 			t.Errorf("%s %s: expected %d, got %d (%s)", tc.method, tc.path, tc.status, w.Code, w.Body.String())
+		}
+		if tc.code != "" {
+			var body struct {
+				Error struct {
+					Code    string `json:"code"`
+					Message string `json:"message"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+				t.Fatalf("%s %s: invalid error JSON: %v", tc.method, tc.path, err)
+			}
+			if body.Error.Code != tc.code || body.Error.Message == "" {
+				t.Errorf("%s %s: expected code=%q with message, got %+v", tc.method, tc.path, tc.code, body.Error)
+			}
 		}
 	}
 }
