@@ -2,8 +2,10 @@ package market
 
 import (
 	"errors"
+	"math"
 	"net/http"
 	"net/mail"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -141,37 +143,70 @@ func issueSession(db *gorm.DB, id string, now time.Time) (string, error) {
 	}).Error
 }
 
+const (
+	maxAuthAttempts = 8
+	maxAuthEntries  = 1024
+	authWindow      = time.Minute
+)
+
 func (h *server) admitAuth(c *gin.Context, identity string) bool {
-	now := time.Now()
-	h.mu.Lock()
-	w := h.attempts[identity]
-	if now.After(w.reset) {
-		w = window{now.Add(time.Minute), 0}
+	select {
+	case h.authSlots <- struct{}{}:
+	default:
+		c.Header("Retry-After", "5")
+		fail(c, 503, "Layanan autentikasi sedang sibuk. Coba lagi sebentar.")
+		return false
 	}
-	if len(h.attempts) >= 1024 {
+
+	allowed, retryAfter := h.allowAttempt(identity, time.Now())
+	if allowed {
+		return true
+	}
+	<-h.authSlots
+	c.Header("Retry-After", strconv.Itoa(retryAfter))
+	fail(c, 429, "Terlalu banyak percobaan. Coba lagi sebentar.")
+	return false
+}
+
+func (h *server) allowAttempt(identity string, now time.Time) (bool, int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.attempts == nil {
+		h.attempts = make(map[string]window)
+	}
+	w, exists := h.attempts[identity]
+	if !exists || !now.Before(w.reset) {
+		w = window{reset: now.Add(authWindow), count: 0}
+	}
+	if !exists && len(h.attempts) >= maxAuthEntries {
 		for key, value := range h.attempts {
-			if now.After(value.reset) {
+			if !now.Before(value.reset) {
 				delete(h.attempts, key)
 			}
 		}
-	}
-	_, previous := h.attempts[identity]
-	allowed := w.count < 8 && (previous || len(h.attempts) < 1024)
-	if allowed {
-		w.count++
-		h.attempts[identity] = w
-	}
-	h.mu.Unlock()
-	if allowed {
-		select {
-		case h.authSlots <- struct{}{}:
-			return true
-		default:
+		if len(h.attempts) >= maxAuthEntries {
+			var oldestKey string
+			var oldestReset time.Time
+			for key, value := range h.attempts {
+				if oldestKey == "" || value.reset.Before(oldestReset) {
+					oldestKey, oldestReset = key, value.reset
+				}
+			}
+			if oldestKey != "" {
+				delete(h.attempts, oldestKey)
+			}
 		}
 	}
-	c.Header("Retry-After", "60")
-	fail(c, 429, "Terlalu banyak percobaan. Coba lagi sebentar.")
-	return false
+	if w.count >= maxAuthAttempts {
+		remaining := int(math.Ceil(w.reset.Sub(now).Seconds()))
+		if remaining < 1 {
+			remaining = 1
+		}
+		return false, remaining
+	}
+	w.count++
+	h.attempts[identity] = w
+	return true, 0
 }
 
 func (h *server) authenticate(c *gin.Context) {
