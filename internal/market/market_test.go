@@ -170,6 +170,15 @@ func TestPublishingAndAccountOwnership(t *testing.T) {
 	if bytes.Count(messages.Body.Bytes(), []byte("Halo dari pengujian.")) != 1 {
 		t.Fatalf("duplicate or missing message: %s", messages.Body.String())
 	}
+	if !bytes.Contains(messages.Body.Bytes(), []byte(`"following":false`)) {
+		t.Fatalf("expected following=false before follow: %s", messages.Body.String())
+	}
+	send("PUT", "/people/"+seekerAccount.ID+"/follow", nil, owner, 204)
+	messages = send("GET", path, nil, owner, 200)
+	if !bytes.Contains(messages.Body.Bytes(), []byte(`"following":true`)) {
+		t.Fatalf("expected following=true after follow: %s", messages.Body.String())
+	}
+	send("DELETE", "/people/"+seekerAccount.ID+"/follow", nil, owner, 204)
 	send("GET", "/chat/threads", nil, owner, 200)
 
 	list := send("GET", "/jobs?map=1&q=Analis&location=Surabaya", nil, nil, 200)

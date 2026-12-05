@@ -104,13 +104,18 @@ func (h *server) messages(c *gin.Context) {
 	if !ok {
 		return
 	}
+	self := currentAccount(c).ID
 	otherID := thread.FirstID
-	if otherID == currentAccount(c).ID {
+	if otherID == self {
 		otherID = thread.SecondID
 	}
 	var other person
 	db := h.db.WithContext(c.Request.Context())
-	if err := db.Model(&Account{}).Select("id", "name", "role").Take(&other, "id = ?", otherID).Error; err != nil {
+	if err := db.Model(&Account{}).
+		Joins("LEFT JOIN market_follows ON market_follows.followed_id = market_accounts.id AND market_follows.follower_id = ?", self).
+		Select("market_accounts.id, market_accounts.name, market_accounts.role, market_follows.followed_id IS NOT NULL AS following").
+		Where("market_accounts.id = ?", otherID).
+		Take(&other).Error; err != nil {
 		storageError(c)
 		return
 	}
