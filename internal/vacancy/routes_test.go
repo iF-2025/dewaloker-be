@@ -12,10 +12,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/gin-gonic/gin"
 	"github.com/iF-2025/dewaloker-be/internal/config"
 	"github.com/iF-2025/dewaloker-be/internal/database"
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
 	"gorm.io/gorm/schema"
 )
 
@@ -197,5 +200,54 @@ func TestDraftUpdatedOrderIndex(t *testing.T) {
 	}
 	if idx == nil || len(idx.Fields) != 2 || idx.Fields[0].DBName != "updated_at" || idx.Fields[1].DBName != "id" {
 		t.Fatalf("unexpected idx_drafts_updated_order definition: %+v", idx)
+	}
+}
+
+func TestRespondScansDuplicatesInBatches(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	sqlDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sqlDB.Close() }()
+	db, err := gorm.Open(postgres.New(postgres.Config{Conn: sqlDB}), &gorm.Config{DisableAutomaticPing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	currentID := "11111111-2222-4333-8444-555555555555"
+	rows := sqlmock.NewRows([]string{"id", "fields", "status"})
+	for i := range 6 {
+		id := "11111111-2222-4333-8444-66666666666" + string(rune('0'+i))
+		rows.AddRow(id, []byte(`{"position":"Staf Gudang","company":"PT Rekaan","location":"Surabaya"}`), draftStatus)
+	}
+	mock.ExpectQuery(`SELECT "id","fields","status" FROM "drafts" WHERE .* ORDER BY "drafts"\."id" LIMIT \$2`).
+		WithArgs(currentID, 200).
+		WillReturnRows(rows)
+
+	h := &handler{db: db}
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/drafts/"+currentID, nil)
+	h.respond(c, http.StatusOK, &Draft{
+		ID: currentID,
+		Fields: Fields{
+			"position": "Staf Gudang",
+			"company":  "PT Rekaan",
+			"location": "Surabaya",
+		},
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var detail Detail
+	if err := json.Unmarshal(w.Body.Bytes(), &detail); err != nil {
+		t.Fatal(err)
+	}
+	if len(detail.Duplicates) != 5 {
+		t.Fatalf("expected top 5 duplicates, got %d", len(detail.Duplicates))
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }

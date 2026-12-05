@@ -383,24 +383,27 @@ func (h *handler) respond(c *gin.Context, status int, draft *Draft) {
 		var candidates []Draft
 		err := h.db.WithContext(c.Request.Context()).Select("id", "fields", "status").
 			Where("id <> ? AND length(trim(fields->>'position')) > 0 AND length(trim(fields->>'company')) > 0 AND length(trim(fields->>'location')) > 0", draft.ID).
-			Find(&candidates).Error
+			FindInBatches(&candidates, 200, func(_ *gorm.DB, _ int) error {
+				for _, row := range candidates {
+					if score := duplicateScore(draft.Fields, row.Fields); score > 0 {
+						matches = append(matches, Duplicate{row.ID, row.Fields["position"], row.Fields["company"], row.Fields["location"], row.Status, score})
+					}
+				}
+				slices.SortFunc(matches, func(a, b Duplicate) int {
+					if a.Similarity != b.Similarity {
+						return b.Similarity - a.Similarity
+					}
+					return strings.Compare(a.ID, b.ID)
+				})
+				matches = matches[:min(5, len(matches))]
+				return nil
+			}).Error
 		if err != nil {
 			h.storageError(c, err)
 			return
 		}
-		for _, row := range candidates {
-			if score := duplicateScore(draft.Fields, row.Fields); score > 0 {
-				matches = append(matches, Duplicate{row.ID, row.Fields["position"], row.Fields["company"], row.Fields["location"], row.Status, score})
-			}
-		}
-		slices.SortFunc(matches, func(a, b Duplicate) int {
-			if a.Similarity != b.Similarity {
-				return b.Similarity - a.Similarity
-			}
-			return strings.Compare(a.ID, b.ID)
-		})
 	}
-	c.JSON(status, Detail{draft, inspect(draft.Fields), matches[:min(5, len(matches))]})
+	c.JSON(status, Detail{draft, inspect(draft.Fields), matches})
 }
 
 func readJSON(c *gin.Context, target any) bool {

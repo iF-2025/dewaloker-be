@@ -331,8 +331,10 @@ func (h *server) hrApplications(c *gin.Context) {
 		db = db.Where("jsonb_array_length(market_applications.matched_skills) > 0")
 	}
 	var unreadMatches int64
-	if err := h.applicationQuery(c).Where("market_jobs.owner_id = ? AND market_applications.read_at IS NULL AND jsonb_array_length(market_applications.matched_skills) > 0",
-		currentAccount(c).ID).Count(&unreadMatches).Error; err != nil {
+	if err := h.db.WithContext(c.Request.Context()).Model(&Application{}).
+		Joins("JOIN market_jobs ON market_jobs.id = market_applications.job_id").
+		Where("market_jobs.owner_id = ? AND market_applications.read_at IS NULL AND jsonb_array_length(market_applications.matched_skills) > 0",
+			currentAccount(c).ID).Count(&unreadMatches).Error; err != nil {
 		h.storageError(c, err)
 		return
 	}
