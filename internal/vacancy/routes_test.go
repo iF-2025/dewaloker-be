@@ -145,3 +145,38 @@ func TestValidationRejectsInvalidDateAndMissingDestination(t *testing.T) {
 		t.Fatalf("unexpected issues: %+v", issues)
 	}
 }
+
+func TestTrustedMutationMiddlewareIsScopedToVacancyGroup(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	api := router.Group("/api/v1")
+	Register(api, nil, nil, Credentials{Origins: []string{"http://localhost:3000"}})
+	api.POST("/sibling", func(c *gin.Context) { c.Status(http.StatusOK) })
+
+	// Untrusted origin on vacancy mutation must be rejected with 403.
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/session", nil)
+	req.Header.Set("Origin", "https://evil.example")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for untrusted origin on vacancy route, got %d", w.Code)
+	}
+
+	// Cross-site Sec-Fetch-Site must be rejected with 403.
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/session", nil)
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-site vacancy mutation, got %d", w.Code)
+	}
+
+	// Sibling route registered later on /api/v1 must not inherit vacancy middleware.
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/sibling", nil)
+	req.Header.Set("Origin", "https://evil.example")
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected sibling route to remain isolated, got %d", w.Code)
+	}
+}

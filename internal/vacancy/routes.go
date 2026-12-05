@@ -47,9 +47,9 @@ func Register(group *gin.RouterGroup, db *gorm.DB, extractor Extractor, credenti
 		a.account = hashToken(a.user + "\x00" + credentials.PasswordHash)
 	}
 	h := &handler{db: db, extractor: extractor}
-	group.Use(trustedMutation(credentials.Origins))
-	group.POST("/session", a.signIn)
-	protected := group.Group("", a.require)
+	scoped := group.Group("", trustedMutation(credentials.Origins))
+	scoped.POST("/session", a.signIn)
+	protected := scoped.Group("", a.require)
 	protected.GET("/session", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"username": a.user}) })
 	protected.DELETE("/session", a.signOut)
 	protected.GET("/drafts", h.list)
