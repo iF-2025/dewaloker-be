@@ -40,6 +40,7 @@ func run(log *slog.Logger) error {
 	if cfg.DatabaseURL != "" {
 		db, err = database.Open(cfg)
 		if err != nil {
+			log.Error("database connection failed", "error", err)
 			return errors.New("database connection failed; check DATABASE_URL and PostgreSQL")
 		}
 		connection, _ := db.DB()
@@ -47,9 +48,11 @@ func run(log *slog.Logger) error {
 		migration, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		if err := vacancy.Migrate(migration, db); err != nil {
+			log.Error("database migration failed", "schema", "vacancy", "error", err)
 			return errors.New("vacancy schema migration failed")
 		}
 		if err := market.Migrate(migration, db); err != nil {
+			log.Error("database migration failed", "schema", "market", "error", err)
 			return errors.New("marketplace schema migration failed")
 		}
 	} else {

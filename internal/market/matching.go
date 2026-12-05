@@ -155,6 +155,7 @@ func (h *server) finishReview(c *gin.Context, result json.RawMessage) {
 	}
 	recommendations, err := h.recommendations(c, normalizedSkills(skills))
 	if err != nil {
+		h.logger(c).Warn("recommendations lookup failed", "error", err)
 		content["recommendations_available"] = json.RawMessage("false")
 		recommendations = []Recommendation{}
 	} else {
@@ -162,7 +163,7 @@ func (h *server) finishReview(c *gin.Context, result json.RawMessage) {
 	}
 	data, err := json.Marshal(recommendations)
 	if err != nil {
-		storageError(c)
+		h.storageError(c, err)
 		return
 	}
 	content["recommendations"] = data
@@ -194,7 +195,7 @@ func (h *server) saveSkills(c *gin.Context) {
 		DoUpdates: clause.AssignmentColumns([]string{"skills", "updated_at"}),
 	}).Create(&profile).Error
 	if err != nil {
-		storageError(c)
+		h.storageError(c, err)
 		return
 	}
 	c.JSON(200, gin.H{"skills": profile.Skills})
@@ -208,17 +209,17 @@ func (h *server) candidateDashboard(c *gin.Context) {
 	}
 	profile, err := h.skillProfile(c)
 	if err != nil {
-		storageError(c)
+		h.storageError(c, err)
 		return
 	}
 	recommendations, err := h.recommendations(c, profile.Skills)
 	if err != nil {
-		storageError(c)
+		h.storageError(c, err)
 		return
 	}
 	items, more, err := pageApplications(h.applicationQuery(c).Where("market_applications.candidate_id = ?", currentAccount(c).ID), page)
 	if err != nil {
-		storageError(c)
+		h.storageError(c, err)
 		return
 	}
 	c.JSON(200, gin.H{"skills": profile.Skills, "recommendations": recommendations, "items": items, "has_more": more})
@@ -234,7 +235,7 @@ func (h *server) myApplication(c *gin.Context) {
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		c.JSON(200, nil)
 	} else if err != nil {
-		storageError(c)
+		h.storageError(c, err)
 	} else {
 		c.JSON(200, result)
 	}
@@ -257,14 +258,14 @@ func (h *server) apply(c *gin.Context) {
 		return
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		storageError(c)
+		h.storageError(c, err)
 		return
 	}
 	var profile CandidateProfile
 	if input.ShareSkills {
 		profile, err = h.skillProfile(c)
 		if err != nil {
-			storageError(c)
+			h.storageError(c, err)
 			return
 		}
 	}
@@ -289,7 +290,7 @@ func (h *server) apply(c *gin.Context) {
 		}
 		return nil
 	})
-	if jobError(c, err) {
+	if h.jobError(c, err) {
 		return
 	}
 	c.JSON(status, result)
@@ -332,12 +333,12 @@ func (h *server) hrApplications(c *gin.Context) {
 	var unreadMatches int64
 	if err := h.applicationQuery(c).Where("market_jobs.owner_id = ? AND market_applications.read_at IS NULL AND jsonb_array_length(market_applications.matched_skills) > 0",
 		currentAccount(c).ID).Count(&unreadMatches).Error; err != nil {
-		storageError(c)
+		h.storageError(c, err)
 		return
 	}
 	items, more, err := pageApplications(db, page)
 	if err != nil {
-		storageError(c)
+		h.storageError(c, err)
 		return
 	}
 	c.JSON(200, gin.H{"items": items, "has_more": more, "unread_matches": unreadMatches})
@@ -353,7 +354,7 @@ func (h *server) readApplication(c *gin.Context) {
 	result := db.Model(&Application{}).Where("id = ? AND job_id IN (?)", c.Param("id"), jobIDs).
 		UpdateColumn("read_at", gorm.Expr("COALESCE(read_at, ?)", time.Now().UTC()))
 	if result.Error != nil {
-		storageError(c)
+		h.storageError(c, result.Error)
 	} else if result.RowsAffected == 0 {
 		fail(c, 404, "application_not_found", "Lamaran tidak ditemukan.")
 	} else {

@@ -69,6 +69,7 @@ func (h *server) readPoster(c *gin.Context) {
 	case errors.Is(err, vacancy.ErrInvalidPoster):
 		fail(c, 422, "invalid_poster", "Poster tidak terbaca. Coba berkas JPG atau PNG lain.")
 	case err != nil:
+		h.logger(c).Warn("poster extraction failed", "error", err)
 		fail(c, 503, "extraction_unavailable", "Ekstraksi poster sedang tidak tersedia. Isi rincian secara manual.")
 	default:
 		values := vacancy.Fields{}
@@ -108,6 +109,7 @@ func (h *server) cvReview(c *gin.Context) {
 	case errors.As(err, &invalid):
 		fail(c, 422, "invalid_document", invalid.Message)
 	case err != nil:
+		h.logger(c).Warn("cv review failed", "error", err)
 		fail(c, 503, "cv_review_unavailable", "Analisis CV belum selesai. Coba lagi sebentar.")
 	default:
 		h.finishReview(c, result)

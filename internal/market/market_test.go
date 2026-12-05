@@ -57,7 +57,7 @@ func TestPublishingAndAccountOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	router := gin.New()
-	Register(router.Group("/api/v1"), db, nil, nil, false)
+	Register(router.Group("/api/v1"), db, nil, nil, false, nil)
 
 	send := func(method, path string, content any, cookie *http.Cookie, status int) *httptest.ResponseRecorder {
 		t.Helper()

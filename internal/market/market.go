@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"slices"
 	"sync"
@@ -56,6 +57,7 @@ func (e InvalidDocument) Error() string { return e.Message }
 type server struct {
 	db        *gorm.DB
 	model     Model
+	log       *slog.Logger
 	secure    bool
 	authSlots chan struct{}
 	fileSlots chan struct{}
@@ -78,9 +80,12 @@ func Migrate(ctx context.Context, db *gorm.DB) error {
 	})
 }
 
-func Register(api *gin.RouterGroup, db *gorm.DB, model Model, origins []string, secure bool) {
+func Register(api *gin.RouterGroup, db *gorm.DB, model Model, origins []string, secure bool, log *slog.Logger) {
+	if log == nil {
+		log = slog.Default()
+	}
 	h := &server{
-		db: db, model: model, secure: secure, authSlots: make(chan struct{}, 4),
+		db: db, model: model, log: log, secure: secure, authSlots: make(chan struct{}, 4),
 		fileSlots: make(chan struct{}, 4), attempts: make(map[string]window),
 	}
 	group := api.Group("", func(c *gin.Context) {
@@ -154,7 +159,19 @@ func readJSON(c *gin.Context, target any, max int64) bool {
 	return decoder.Decode(target) == nil && errors.Is(decoder.Decode(new(any)), io.EOF)
 }
 
-func storageError(c *gin.Context) {
+func (h *server) logger(c *gin.Context) *slog.Logger {
+	log := h.log
+	if log == nil {
+		log = slog.Default()
+	}
+	if requestID := c.GetString("request_id"); requestID != "" {
+		return log.With("request_id", requestID, "method", c.Request.Method, "path", c.Request.URL.Path)
+	}
+	return log.With("method", c.Request.Method, "path", c.Request.URL.Path)
+}
+
+func (h *server) storageError(c *gin.Context, err error) {
+	h.logger(c).Error("market storage operation failed", "error", err)
 	fail(c, 503, "storage_unavailable", "Penyimpanan belum bisa diakses. Coba lagi sebentar.")
 }
 

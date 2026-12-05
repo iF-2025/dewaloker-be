@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"net/http"
 	"slices"
 	"sync"
@@ -21,6 +22,7 @@ const sessionDuration = 8 * time.Hour
 
 type access struct {
 	db      *gorm.DB
+	log     *slog.Logger
 	user    string
 	hash    []byte
 	account string
@@ -28,6 +30,10 @@ type access struct {
 	mu      sync.Mutex
 	start   time.Time
 	count   int
+}
+
+func (a *access) logger(c *gin.Context) *slog.Logger {
+	return requestLogger(a.log, c)
 }
 
 func (a *access) signIn(c *gin.Context) {
@@ -59,12 +65,14 @@ func (a *access) signIn(c *gin.Context) {
 	db := a.db.WithContext(c.Request.Context())
 	if previous, err := c.Cookie(sessionCookie); err == nil {
 		if err := db.Delete(&Session{}, "token_hash = ?", hashToken(previous)).Error; err != nil {
+			a.logger(c).Error("admin session cleanup failed", "error", err)
 			fail(c, http.StatusServiceUnavailable, "session_unavailable", "Sesi belum bisa dimulai. Coba lagi.")
 			return
 		}
 	}
 	session := Session{TokenHash: hashToken(token), Account: a.account, ExpiresAt: now.Add(sessionDuration)}
 	if err := db.Create(&session).Error; err != nil {
+		a.logger(c).Error("admin session creation failed", "error", err)
 		fail(c, http.StatusServiceUnavailable, "session_unavailable", "Sesi belum bisa disimpan. Coba lagi.")
 		return
 	}
@@ -100,6 +108,7 @@ func (a *access) require(c *gin.Context) {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			fail(c, http.StatusUnauthorized, "session_required", "Sesi sudah berakhir. Masuk kembali untuk melanjutkan.")
 		} else {
+			a.logger(c).Error("admin session lookup failed", "error", err)
 			fail(c, http.StatusServiceUnavailable, "session_unavailable", "Sesi belum bisa diperiksa. Coba lagi.")
 		}
 		c.Abort()
@@ -111,6 +120,7 @@ func (a *access) require(c *gin.Context) {
 
 func (a *access) signOut(c *gin.Context) {
 	if err := a.db.WithContext(c.Request.Context()).Delete(&Session{}, "token_hash = ?", c.GetString("vacancy_session_hash")).Error; err != nil {
+		a.logger(c).Error("admin session signout failed", "error", err)
 		fail(c, http.StatusServiceUnavailable, "session_unavailable", "Belum berhasil keluar. Coba lagi.")
 		return
 	}

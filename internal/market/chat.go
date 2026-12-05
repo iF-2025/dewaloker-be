@@ -52,13 +52,13 @@ func (h *server) openThread(c *gin.Context) {
 	target := clause.OnConflict{Columns: []clause.Column{{Name: "first_id"}, {Name: "second_id"}}, DoNothing: true}
 	insert := db.Clauses(target).Create(&thread)
 	if insert.Error != nil {
-		storageError(c)
+		h.storageError(c, insert.Error)
 		return
 	}
 	if insert.RowsAffected == 0 {
 		thread = Thread{}
 		if err := db.Take(&thread, "first_id = ? AND second_id = ?", min(self, account.ID), max(self, account.ID)).Error; err != nil {
-			storageError(c)
+			h.storageError(c, err)
 			return
 		}
 	}
@@ -81,7 +81,7 @@ func (h *server) threads(c *gin.Context) {
 	if err := db.Select("market_threads.id, market_threads.updated_at, market_accounts.id AS other_id, market_accounts.name AS other_name, COALESCE(previous.preview, '') AS preview").
 		Order("market_threads.updated_at DESC, market_threads.id DESC").
 		Offset((page - 1) * size).Limit(size + 1).Scan(&rows).Error; err != nil {
-		storageError(c)
+		h.storageError(c, err)
 		return
 	}
 	c.JSON(200, gin.H{"items": rows[:min(len(rows), size)], "has_more": len(rows) > size})
@@ -98,7 +98,7 @@ func (h *server) thread(c *gin.Context) (Thread, bool) {
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		fail(c, 404, "thread_not_found", "Percakapan tidak ditemukan.")
 	} else if err != nil {
-		storageError(c)
+		h.storageError(c, err)
 	}
 	return record, err == nil
 }
@@ -120,7 +120,7 @@ func (h *server) messages(c *gin.Context) {
 		Select("market_accounts.id, market_accounts.name, market_accounts.role, market_follows.followed_id IS NOT NULL AS following").
 		Where("market_accounts.id = ?", otherID).
 		Take(&other).Error; err != nil {
-		storageError(c)
+		h.storageError(c, err)
 		return
 	}
 	result := []Message{}
@@ -135,7 +135,7 @@ func (h *server) messages(c *gin.Context) {
 	}
 	const size = 40
 	if err := query.Order("id DESC").Limit(size + 1).Find(&result).Error; err != nil {
-		storageError(c)
+		h.storageError(c, err)
 		return
 	}
 	more := len(result) > size
@@ -181,7 +181,7 @@ func (h *server) sendMessage(c *gin.Context) {
 			UpdateColumn("updated_at", gorm.Expr("GREATEST(updated_at, ?)", record.CreatedAt)).Error
 	})
 	if err != nil {
-		storageError(c)
+		h.storageError(c, err)
 		return
 	}
 	c.JSON(status, record)

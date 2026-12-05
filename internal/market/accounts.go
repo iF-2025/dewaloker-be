@@ -51,7 +51,7 @@ func (h *server) register(c *gin.Context) {
 
 	hash, err := bcrypt.GenerateFromPassword([]byte(input.Password), bcryptCost)
 	if err != nil {
-		storageError(c)
+		h.storageError(c, err)
 		return
 	}
 	a := Account{ID: newID(), Name: name, Email: email, PasswordHash: string(hash), Role: input.Role}
@@ -76,7 +76,7 @@ func (h *server) register(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		storageError(c)
+		h.storageError(c, err)
 		return
 	}
 	h.setCookie(c, token, int(sessionAge.Seconds()))
@@ -104,7 +104,7 @@ func (h *server) login(c *gin.Context) {
 	db := h.db.WithContext(c.Request.Context())
 	err := db.Take(&a, "email = ?", email).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		storageError(c)
+		h.storageError(c, err)
 		return
 	}
 	hash := dummyPasswordHash
@@ -128,7 +128,7 @@ func (h *server) login(c *gin.Context) {
 		return err
 	})
 	if err != nil {
-		storageError(c)
+		h.storageError(c, err)
 		return
 	}
 	db.Delete(&Session{}, "expires_at <= ?", now)
@@ -226,7 +226,7 @@ func (h *server) authenticate(c *gin.Context) {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			fail(c, 401, "session_expired", "Sesi sudah berakhir. Masuk kembali.")
 		} else {
-			storageError(c)
+			h.storageError(c, err)
 		}
 		c.Abort()
 		return
@@ -242,7 +242,7 @@ func currentAccount(c *gin.Context) Account {
 
 func (h *server) logout(c *gin.Context) {
 	if err := h.db.WithContext(c.Request.Context()).Delete(&Session{}, "token_hash = ?", c.GetString("market.session")).Error; err != nil {
-		storageError(c)
+		h.storageError(c, err)
 		return
 	}
 	h.setCookie(c, "", -1)

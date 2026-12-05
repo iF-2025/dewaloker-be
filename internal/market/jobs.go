@@ -141,7 +141,7 @@ func (h *server) publicJobs(c *gin.Context) {
 	var rows = []Job{}
 	err = db.Order("published_at DESC, id DESC").Limit(limit + 1).Offset((page - 1) * limit).Find(&rows).Error
 	if err != nil {
-		storageError(c)
+		h.storageError(c, err)
 		return
 	}
 	c.JSON(200, gin.H{"items": rows[:min(len(rows), limit)], "has_more": len(rows) > limit})
@@ -163,7 +163,7 @@ func (h *server) publicJob(c *gin.Context) {
 	}
 	var result Job
 	err := h.publicQuery(c).Take(&result, "id = ?", c.Param("id")).Error
-	if jobError(c, err) {
+	if h.jobError(c, err) {
 		return
 	}
 	c.JSON(200, result)
@@ -179,7 +179,7 @@ func (h *server) ownJobs(c *gin.Context) {
 	rows := []Job{}
 	if err := h.db.WithContext(c.Request.Context()).Where("owner_id = ?", currentAccount(c).ID).
 		Order("updated_at DESC, id DESC").Limit(size + 1).Offset((page - 1) * size).Find(&rows).Error; err != nil {
-		storageError(c)
+		h.storageError(c, err)
 		return
 	}
 	c.JSON(200, gin.H{"items": rows[:min(len(rows), size)], "has_more": len(rows) > size})
@@ -204,11 +204,11 @@ func (h *server) createJob(c *gin.Context) {
 	db := h.db.WithContext(c.Request.Context())
 	insert := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&result)
 	if insert.Error != nil {
-		storageError(c)
+		h.storageError(c, insert.Error)
 		return
 	}
 	if insert.RowsAffected == 0 {
-		if jobError(c, db.Take(&result, "id = ? AND owner_id = ?", input.ID, owner).Error) {
+		if h.jobError(c, db.Take(&result, "id = ? AND owner_id = ?", input.ID, owner).Error) {
 			return
 		}
 		c.JSON(200, result)
@@ -234,7 +234,7 @@ func (h *server) updateJob(c *gin.Context) {
 	owner := currentAccount(c).ID
 	db := h.db.WithContext(c.Request.Context())
 	var result Job
-	if jobError(c, db.Take(&result, "id = ? AND owner_id = ?", c.Param("id"), owner).Error) {
+	if h.jobError(c, db.Take(&result, "id = ? AND owner_id = ?", c.Param("id"), owner).Error) {
 		return
 	}
 	if result.Revision != input.Revision {
@@ -251,7 +251,7 @@ func (h *server) updateJob(c *gin.Context) {
 	write := db.Model(&result).Where("owner_id = ? AND revision = ?", owner, input.Revision).
 		Select("*").Omit("id", "owner_id", "created_at").Updates(&result)
 	if write.Error != nil {
-		storageError(c)
+		h.storageError(c, write.Error)
 		return
 	}
 	if write.RowsAffected == 0 {
@@ -261,14 +261,14 @@ func (h *server) updateJob(c *gin.Context) {
 	c.JSON(200, result)
 }
 
-func jobError(c *gin.Context, err error) bool {
+func (h *server) jobError(c *gin.Context, err error) bool {
 	if err == nil {
 		return false
 	}
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		fail(c, 404, "job_not_found", "Lowongan tidak ditemukan.")
 	} else {
-		storageError(c)
+		h.storageError(c, err)
 	}
 	return true
 }
