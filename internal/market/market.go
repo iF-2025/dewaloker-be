@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"slices"
 	"sync"
@@ -56,6 +57,7 @@ func (e InvalidDocument) Error() string { return e.Message }
 type server struct {
 	db        *gorm.DB
 	model     Model
+	log       *slog.Logger
 	secure    bool
 	authSlots chan struct{}
 	fileSlots chan struct{}
@@ -78,21 +80,24 @@ func Migrate(ctx context.Context, db *gorm.DB) error {
 	})
 }
 
-func Register(api *gin.RouterGroup, db *gorm.DB, model Model, origins []string, secure bool) {
+func Register(api *gin.RouterGroup, db *gorm.DB, model Model, origins []string, secure bool, log *slog.Logger) {
+	if log == nil {
+		log = slog.Default()
+	}
 	h := &server{
-		db: db, model: model, secure: secure, authSlots: make(chan struct{}, 4),
+		db: db, model: model, log: log, secure: secure, authSlots: make(chan struct{}, 4),
 		fileSlots: make(chan struct{}, 4), attempts: make(map[string]window),
 	}
 	group := api.Group("", func(c *gin.Context) {
 		if db == nil {
-			fail(c, 503, "Layanan sedang tidak tersedia. Coba lagi sebentar.")
+			fail(c, 503, "service_unavailable", "Layanan sedang tidak tersedia. Coba lagi sebentar.")
 			c.Abort()
 			return
 		}
 		method, origin := c.Request.Method, c.GetHeader("Origin")
 		unsafe := method != http.MethodGet && method != http.MethodHead && method != http.MethodOptions
 		if unsafe && ((origin != "" && !slices.Contains(origins, origin)) || c.GetHeader("Sec-Fetch-Site") == "cross-site") {
-			fail(c, 403, "Buka aplikasi dari alamat resminya.")
+			fail(c, 403, "invalid_origin", "Buka aplikasi dari alamat resminya.")
 			c.Abort()
 			return
 		}
@@ -115,7 +120,7 @@ func Register(api *gin.RouterGroup, db *gorm.DB, model Model, origins []string, 
 	private.POST("/chat/threads/:id/messages", h.sendMessage)
 	candidate := private.Group("", func(c *gin.Context) {
 		if currentAccount(c).Role != seekerRole {
-			fail(c, 403, "Gunakan akun pencari kerja untuk mengirim lamaran.")
+			fail(c, 403, "seeker_required", "Gunakan akun pencari kerja untuk mengirim lamaran.")
 			c.Abort()
 			return
 		}
@@ -127,7 +132,7 @@ func Register(api *gin.RouterGroup, db *gorm.DB, model Model, origins []string, 
 	candidate.GET("/jobs/:id/applications/me", h.myApplication)
 	hr := private.Group("/hr", func(c *gin.Context) {
 		if currentAccount(c).Role != hrRole {
-			fail(c, 403, "Gunakan akun HR untuk mengelola lowongan.")
+			fail(c, 403, "hr_required", "Gunakan akun HR untuk mengelola lowongan.")
 			c.Abort()
 			return
 		}
@@ -141,8 +146,8 @@ func Register(api *gin.RouterGroup, db *gorm.DB, model Model, origins []string, 
 	hr.PUT("/applications/:id/read", h.readApplication)
 }
 
-func fail(c *gin.Context, status int, message string) {
-	c.JSON(status, gin.H{"error": gin.H{"message": message}})
+func fail(c *gin.Context, status int, code, message string) {
+	c.JSON(status, gin.H{"error": gin.H{"code": code, "message": message}})
 }
 
 func readJSON(c *gin.Context, target any, max int64) bool {
@@ -154,8 +159,20 @@ func readJSON(c *gin.Context, target any, max int64) bool {
 	return decoder.Decode(target) == nil && errors.Is(decoder.Decode(new(any)), io.EOF)
 }
 
-func storageError(c *gin.Context) {
-	fail(c, 503, "Penyimpanan belum bisa diakses. Coba lagi sebentar.")
+func (h *server) logger(c *gin.Context) *slog.Logger {
+	log := h.log
+	if log == nil {
+		log = slog.Default()
+	}
+	if requestID := c.GetString("request_id"); requestID != "" {
+		return log.With("request_id", requestID, "method", c.Request.Method, "path", c.Request.URL.Path)
+	}
+	return log.With("method", c.Request.Method, "path", c.Request.URL.Path)
+}
+
+func (h *server) storageError(c *gin.Context, err error) {
+	h.logger(c).Error("market storage operation failed", "error", err)
+	fail(c, 503, "storage_unavailable", "Penyimpanan belum bisa diakses. Coba lagi sebentar.")
 }
 
 func tokenHash(token string) string {
@@ -164,3 +181,16 @@ func tokenHash(token string) string {
 }
 
 func newID() string { return rand.Text() }
+
+func validRecordID(id string) bool {
+	if len(id) != 26 {
+		return false
+	}
+	for i := range len(id) {
+		ch := id[i]
+		if !((ch >= 'A' && ch <= 'Z') || (ch >= '2' && ch <= '7')) {
+			return false
+		}
+	}
+	return true
+}

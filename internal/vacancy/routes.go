@@ -9,6 +9,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"log/slog"
 	"maps"
 	"mime"
 	"net/http"
@@ -31,6 +32,7 @@ var recordID = regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 type handler struct {
 	db        *gorm.DB
 	extractor Extractor
+	log       *slog.Logger
 }
 
 type Credentials struct {
@@ -38,18 +40,23 @@ type Credentials struct {
 	PasswordHash string
 	SecureCookie bool
 	Origins      []string
+	Logger       *slog.Logger
 }
 
 func Register(group *gin.RouterGroup, db *gorm.DB, extractor Extractor, credentials Credentials) {
-	a := &access{db: db, user: credentials.Username, secure: credentials.SecureCookie}
+	log := credentials.Logger
+	if log == nil {
+		log = slog.Default()
+	}
+	a := &access{db: db, log: log, user: credentials.Username, secure: credentials.SecureCookie}
 	if cost, err := bcrypt.Cost([]byte(credentials.PasswordHash)); err == nil && cost >= 10 && cost <= 14 && a.user != "" {
 		a.hash = []byte(credentials.PasswordHash)
 		a.account = hashToken(a.user + "\x00" + credentials.PasswordHash)
 	}
-	h := &handler{db: db, extractor: extractor}
-	group.Use(trustedMutation(credentials.Origins))
-	group.POST("/session", a.signIn)
-	protected := group.Group("", a.require)
+	h := &handler{db: db, extractor: extractor, log: log}
+	scoped := group.Group("", trustedMutation(credentials.Origins))
+	scoped.POST("/session", a.signIn)
+	protected := scoped.Group("", a.require)
 	protected.GET("/session", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"username": a.user}) })
 	protected.DELETE("/session", a.signOut)
 	protected.GET("/drafts", h.list)
@@ -84,7 +91,7 @@ func (h *handler) create(c *gin.Context) {
 		return
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		storageError(c)
+		h.storageError(c, err)
 		return
 	}
 
@@ -119,17 +126,18 @@ func (h *handler) create(c *gin.Context) {
 			fail(c, http.StatusUnprocessableEntity, "invalid_poster", "Poster tidak terbaca sebagai gambar. Pilih JPG atau PNG yang valid.")
 			return
 		}
+		h.logger(c).Warn("vacancy extraction fell back to manual draft", "error", err)
 		draft.Warnings = append(draft.Warnings, "Ekstraksi tidak tersedia. Materi tetap tersimpan dan kolom dapat diisi secara manual.")
 	}
 	insert := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&draft)
 	if insert.Error != nil {
-		storageError(c)
+		h.storageError(c, insert.Error)
 		return
 	}
 	status := http.StatusCreated
 	if insert.RowsAffected == 0 {
 		if err := db.Omit("poster").Take(&draft, "idempotency_key = ?", key).Error; err != nil {
-			storageError(c)
+			h.storageError(c, err)
 			return
 		}
 		if draft.InputHash != inputHash {
@@ -221,7 +229,7 @@ func source(c *gin.Context) ([]byte, string, string, bool) {
 		return body, mimeType, "Teks lowongan", true
 	}
 	config, format, err := image.DecodeConfig(bytes.NewReader(body))
-	if err != nil || "image/"+format != mimeType || int64(config.Width)*int64(config.Height) > 20_000_000 {
+	if err != nil || "image/"+format != mimeType || config.Width <= 0 || config.Height <= 0 || config.Width > 20_000_000/config.Height {
 		fail(c, http.StatusUnprocessableEntity, "invalid_poster", "Pilih gambar JPG atau PNG yang valid dengan resolusi maksimal 20 megapiksel.")
 		return nil, "", "", false
 	}
@@ -274,7 +282,7 @@ func (h *handler) list(c *gin.Context) {
 	err = db.Select("id, fields->>'position' AS position, fields->>'company' AS company, fields->>'location' AS location, status, source_type, created_at, updated_at, approved_at").
 		Order("updated_at DESC, id DESC").Offset((page - 1) * pageSize).Limit(pageSize + 1).Scan(&rows).Error
 	if err != nil {
-		storageError(c)
+		h.storageError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"items": rows[:min(len(rows), pageSize)], "has_more": len(rows) > pageSize})
@@ -344,7 +352,7 @@ func (h *handler) edit(approve bool) gin.HandlerFunc {
 			Where("revision = ? AND status = ?", input.Revision, draftStatus).
 			Select("fields", "revision", "updated_at", "status", "approved_at").Updates(&draft)
 		if query.Error != nil {
-			storageError(c)
+			h.storageError(c, query.Error)
 			return
 		}
 		if query.RowsAffected == 0 {
@@ -364,7 +372,7 @@ func (h *handler) find(c *gin.Context, db *gorm.DB, draft *Draft) bool {
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		fail(c, http.StatusNotFound, "draft_not_found", "Draf tidak ditemukan.")
 	} else if err != nil {
-		storageError(c)
+		h.storageError(c, err)
 	}
 	return err == nil
 }
@@ -375,24 +383,27 @@ func (h *handler) respond(c *gin.Context, status int, draft *Draft) {
 		var candidates []Draft
 		err := h.db.WithContext(c.Request.Context()).Select("id", "fields", "status").
 			Where("id <> ? AND length(trim(fields->>'position')) > 0 AND length(trim(fields->>'company')) > 0 AND length(trim(fields->>'location')) > 0", draft.ID).
-			Find(&candidates).Error
+			FindInBatches(&candidates, 200, func(_ *gorm.DB, _ int) error {
+				for _, row := range candidates {
+					if score := duplicateScore(draft.Fields, row.Fields); score > 0 {
+						matches = append(matches, Duplicate{row.ID, row.Fields["position"], row.Fields["company"], row.Fields["location"], row.Status, score})
+					}
+				}
+				slices.SortFunc(matches, func(a, b Duplicate) int {
+					if a.Similarity != b.Similarity {
+						return b.Similarity - a.Similarity
+					}
+					return strings.Compare(a.ID, b.ID)
+				})
+				matches = matches[:min(5, len(matches))]
+				return nil
+			}).Error
 		if err != nil {
-			storageError(c)
+			h.storageError(c, err)
 			return
 		}
-		for _, row := range candidates {
-			if score := duplicateScore(draft.Fields, row.Fields); score > 0 {
-				matches = append(matches, Duplicate{row.ID, row.Fields["position"], row.Fields["company"], row.Fields["location"], row.Status, score})
-			}
-		}
-		slices.SortFunc(matches, func(a, b Duplicate) int {
-			if a.Similarity != b.Similarity {
-				return b.Similarity - a.Similarity
-			}
-			return strings.Compare(a.ID, b.ID)
-		})
 	}
-	c.JSON(status, Detail{draft, inspect(draft.Fields), matches[:min(5, len(matches))]})
+	c.JSON(status, Detail{draft, inspect(draft.Fields), matches})
 }
 
 func readJSON(c *gin.Context, target any) bool {
@@ -408,7 +419,22 @@ func fail(c *gin.Context, status int, code, message string) {
 	c.JSON(status, gin.H{"error": gin.H{"code": code, "message": message}})
 }
 
-func storageError(c *gin.Context) {
+func requestLogger(log *slog.Logger, c *gin.Context) *slog.Logger {
+	if log == nil {
+		log = slog.Default()
+	}
+	if requestID := c.GetString("request_id"); requestID != "" {
+		return log.With("request_id", requestID, "method", c.Request.Method, "path", c.Request.URL.Path)
+	}
+	return log.With("method", c.Request.Method, "path", c.Request.URL.Path)
+}
+
+func (h *handler) logger(c *gin.Context) *slog.Logger {
+	return requestLogger(h.log, c)
+}
+
+func (h *handler) storageError(c *gin.Context, err error) {
+	h.logger(c).Error("vacancy storage operation failed", "error", err)
 	fail(c, http.StatusServiceUnavailable, "storage_unavailable", "Penyimpanan belum dapat diakses. Coba lagi tanpa menutup halaman.")
 }
 

@@ -30,7 +30,7 @@ func (h *server) people(c *gin.Context) {
 	page, err := pageNumber(c)
 	q := strings.TrimSpace(c.Query("q"))
 	if err != nil || utf8.RuneCountInString(q) > 100 {
-		fail(c, 400, "Filter pengguna tidak valid.")
+		fail(c, 400, "invalid_filter", "Filter pengguna tidak valid.")
 		return
 	}
 	const size = 24
@@ -47,7 +47,7 @@ func (h *server) people(c *gin.Context) {
 	result := []person{}
 	if err := db.Select("market_accounts.id, market_accounts.name, market_accounts.role, market_follows.followed_id IS NOT NULL AS following").
 		Order("market_accounts.name ASC, market_accounts.id ASC").Offset((page - 1) * size).Limit(size + 1).Scan(&result).Error; err != nil {
-		storageError(c)
+		h.storageError(c, err)
 		return
 	}
 	c.JSON(200, gin.H{"items": result[:min(len(result), size)], "has_more": len(result) > size})
@@ -55,17 +55,17 @@ func (h *server) people(c *gin.Context) {
 
 func (h *server) target(c *gin.Context) (person, bool) {
 	id := c.Param("id")
-	if id == currentAccount(c).ID || len(id) != 26 {
-		fail(c, 404, "Pengguna tidak ditemukan.")
+	if id == currentAccount(c).ID || !validRecordID(id) {
+		fail(c, 404, "user_not_found", "Pengguna tidak ditemukan.")
 		return person{}, false
 	}
 	account := person{}
 	db := h.db.WithContext(c.Request.Context())
 	err := db.Model(&Account{}).Select("id", "name", "role").Where("id = ?", id).Take(&account).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		fail(c, 404, "Pengguna tidak ditemukan.")
+		fail(c, 404, "user_not_found", "Pengguna tidak ditemukan.")
 	} else if err != nil {
-		storageError(c)
+		h.storageError(c, err)
 	}
 	return account, err == nil
 }
@@ -77,15 +77,19 @@ func (h *server) follow(c *gin.Context) {
 	}
 	entry := Follow{FollowerID: currentAccount(c).ID, FollowedID: account.ID}
 	if err := h.db.WithContext(c.Request.Context()).Clauses(clause.OnConflict{DoNothing: true}).Create(&entry).Error; err != nil {
-		storageError(c)
+		h.storageError(c, err)
 		return
 	}
 	c.Status(204)
 }
 
 func (h *server) unfollow(c *gin.Context) {
+	if !validRecordID(c.Param("id")) {
+		c.Status(204)
+		return
+	}
 	if err := h.db.WithContext(c.Request.Context()).Delete(&Follow{}, "follower_id = ? AND followed_id = ?", currentAccount(c).ID, c.Param("id")).Error; err != nil {
-		storageError(c)
+		h.storageError(c, err)
 		return
 	}
 	c.Status(204)

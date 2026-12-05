@@ -8,13 +8,18 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/gin-gonic/gin"
 	"github.com/iF-2025/dewaloker-be/internal/config"
 	"github.com/iF-2025/dewaloker-be/internal/database"
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/schema"
 )
 
 type fixedExtractor struct{}
@@ -143,5 +148,106 @@ func TestValidationRejectsInvalidDateAndMissingDestination(t *testing.T) {
 	issues := inspect(Fields{"deadline": "2026-02-29", "application": "Kirim CV segera"})
 	if len(issues) != 6 || issues[4].Code != "invalid_date" || issues[5].Code != "missing_destination" {
 		t.Fatalf("unexpected issues: %+v", issues)
+	}
+}
+
+func TestTrustedMutationMiddlewareIsScopedToVacancyGroup(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	api := router.Group("/api/v1")
+	Register(api, nil, nil, Credentials{Origins: []string{"http://localhost:3000"}})
+	api.POST("/sibling", func(c *gin.Context) { c.Status(http.StatusOK) })
+
+	// Untrusted origin on vacancy mutation must be rejected with 403.
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/session", nil)
+	req.Header.Set("Origin", "https://evil.example")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for untrusted origin on vacancy route, got %d", w.Code)
+	}
+
+	// Cross-site Sec-Fetch-Site must be rejected with 403.
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/session", nil)
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-site vacancy mutation, got %d", w.Code)
+	}
+
+	// Sibling route registered later on /api/v1 must not inherit vacancy middleware.
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/sibling", nil)
+	req.Header.Set("Origin", "https://evil.example")
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected sibling route to remain isolated, got %d", w.Code)
+	}
+}
+
+func TestDraftUpdatedOrderIndex(t *testing.T) {
+	s, err := schema.Parse(&Draft{}, &sync.Map{}, schema.NamingStrategy{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var idx *schema.Index
+	for _, candidate := range s.ParseIndexes() {
+		if candidate.Name == "idx_drafts_updated_order" {
+			idx = candidate
+			break
+		}
+	}
+	if idx == nil || len(idx.Fields) != 2 || idx.Fields[0].DBName != "updated_at" || idx.Fields[1].DBName != "id" {
+		t.Fatalf("unexpected idx_drafts_updated_order definition: %+v", idx)
+	}
+}
+
+func TestRespondScansDuplicatesInBatches(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	sqlDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sqlDB.Close() }()
+	db, err := gorm.Open(postgres.New(postgres.Config{Conn: sqlDB}), &gorm.Config{DisableAutomaticPing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	currentID := "11111111-2222-4333-8444-555555555555"
+	rows := sqlmock.NewRows([]string{"id", "fields", "status"})
+	for i := range 6 {
+		id := "11111111-2222-4333-8444-66666666666" + string(rune('0'+i))
+		rows.AddRow(id, []byte(`{"position":"Staf Gudang","company":"PT Rekaan","location":"Surabaya"}`), draftStatus)
+	}
+	mock.ExpectQuery(`SELECT "id","fields","status" FROM "drafts" WHERE .* ORDER BY "drafts"\."id" LIMIT \$2`).
+		WithArgs(currentID, 200).
+		WillReturnRows(rows)
+
+	h := &handler{db: db}
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/drafts/"+currentID, nil)
+	h.respond(c, http.StatusOK, &Draft{
+		ID: currentID,
+		Fields: Fields{
+			"position": "Staf Gudang",
+			"company":  "PT Rekaan",
+			"location": "Surabaya",
+		},
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var detail Detail
+	if err := json.Unmarshal(w.Body.Bytes(), &detail); err != nil {
+		t.Fatal(err)
+	}
+	if len(detail.Duplicates) != 5 {
+		t.Fatalf("expected top 5 duplicates, got %d", len(detail.Duplicates))
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }

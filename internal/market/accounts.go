@@ -2,8 +2,10 @@ package market
 
 import (
 	"errors"
+	"math"
 	"net/http"
 	"net/mail"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -26,7 +28,7 @@ func (h *server) register(c *gin.Context) {
 		Role     string `json:"role"`
 	}
 	if !readJSON(c, &input, 8192) {
-		fail(c, 400, "Periksa data pendaftaran akun.")
+		fail(c, 400, "invalid_registration", "Periksa data pendaftaran akun.")
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(input.Email))
@@ -35,11 +37,11 @@ func (h *server) register(c *gin.Context) {
 	if err != nil || address.Address != email || len(email) > 254 ||
 		name == "" || utf8.RuneCountInString(name) > 100 || strings.ContainsRune(name, 0) ||
 		(input.Role != seekerRole && input.Role != hrRole) {
-		fail(c, 422, "Isi nama, alamat email yang valid, dan pilih jenis akun.")
+		fail(c, 422, "invalid_account", "Isi nama, alamat email yang valid, dan pilih jenis akun.")
 		return
 	}
 	if len(input.Password) > 72 || utf8.RuneCountInString(input.Password) < 10 {
-		fail(c, 422, "Gunakan kata sandi minimal 10 karakter dan maksimal 72 byte.")
+		fail(c, 422, "invalid_password", "Gunakan kata sandi minimal 10 karakter dan maksimal 72 byte.")
 		return
 	}
 	if !h.admitAuth(c, "register:"+email) {
@@ -49,7 +51,7 @@ func (h *server) register(c *gin.Context) {
 
 	hash, err := bcrypt.GenerateFromPassword([]byte(input.Password), bcryptCost)
 	if err != nil {
-		storageError(c)
+		h.storageError(c, err)
 		return
 	}
 	a := Account{ID: newID(), Name: name, Email: email, PasswordHash: string(hash), Role: input.Role}
@@ -70,11 +72,11 @@ func (h *server) register(c *gin.Context) {
 		return err
 	})
 	if errors.Is(err, errEmailUsed) {
-		fail(c, 409, "Email sudah terdaftar. Masuk dengan akun tersebut.")
+		fail(c, 409, "email_taken", "Email sudah terdaftar. Masuk dengan akun tersebut.")
 		return
 	}
 	if err != nil {
-		storageError(c)
+		h.storageError(c, err)
 		return
 	}
 	h.setCookie(c, token, int(sessionAge.Seconds()))
@@ -89,7 +91,7 @@ func (h *server) login(c *gin.Context) {
 		Password string `json:"password"`
 	}
 	if !readJSON(c, &input, 8192) || len(input.Email) > 254 || len(input.Password) > 72 {
-		fail(c, 400, "Periksa email dan kata sandi.")
+		fail(c, 400, "invalid_login", "Periksa email dan kata sandi.")
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(input.Email))
@@ -102,7 +104,7 @@ func (h *server) login(c *gin.Context) {
 	db := h.db.WithContext(c.Request.Context())
 	err := db.Take(&a, "email = ?", email).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		storageError(c)
+		h.storageError(c, err)
 		return
 	}
 	hash := dummyPasswordHash
@@ -110,7 +112,7 @@ func (h *server) login(c *gin.Context) {
 		hash = []byte(a.PasswordHash)
 	}
 	if bcrypt.CompareHashAndPassword(hash, []byte(input.Password)) != nil || err != nil {
-		fail(c, 401, "Email atau kata sandi salah.")
+		fail(c, 401, "invalid_credentials", "Email atau kata sandi salah.")
 		return
 	}
 	now := time.Now().UTC()
@@ -126,7 +128,7 @@ func (h *server) login(c *gin.Context) {
 		return err
 	})
 	if err != nil {
-		storageError(c)
+		h.storageError(c, err)
 		return
 	}
 	db.Delete(&Session{}, "expires_at <= ?", now)
@@ -141,43 +143,76 @@ func issueSession(db *gorm.DB, id string, now time.Time) (string, error) {
 	}).Error
 }
 
+const (
+	maxAuthAttempts = 8
+	maxAuthEntries  = 1024
+	authWindow      = time.Minute
+)
+
 func (h *server) admitAuth(c *gin.Context, identity string) bool {
-	now := time.Now()
-	h.mu.Lock()
-	w := h.attempts[identity]
-	if now.After(w.reset) {
-		w = window{now.Add(time.Minute), 0}
+	select {
+	case h.authSlots <- struct{}{}:
+	default:
+		c.Header("Retry-After", "5")
+		fail(c, 503, "auth_busy", "Layanan autentikasi sedang sibuk. Coba lagi sebentar.")
+		return false
 	}
-	if len(h.attempts) >= 1024 {
+
+	allowed, retryAfter := h.allowAttempt(identity, time.Now())
+	if allowed {
+		return true
+	}
+	<-h.authSlots
+	c.Header("Retry-After", strconv.Itoa(retryAfter))
+	fail(c, 429, "rate_limited", "Terlalu banyak percobaan. Coba lagi sebentar.")
+	return false
+}
+
+func (h *server) allowAttempt(identity string, now time.Time) (bool, int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.attempts == nil {
+		h.attempts = make(map[string]window)
+	}
+	w, exists := h.attempts[identity]
+	if !exists || !now.Before(w.reset) {
+		w = window{reset: now.Add(authWindow), count: 0}
+	}
+	if !exists && len(h.attempts) >= maxAuthEntries {
 		for key, value := range h.attempts {
-			if now.After(value.reset) {
+			if !now.Before(value.reset) {
 				delete(h.attempts, key)
 			}
 		}
-	}
-	_, previous := h.attempts[identity]
-	allowed := w.count < 8 && (previous || len(h.attempts) < 1024)
-	if allowed {
-		w.count++
-		h.attempts[identity] = w
-	}
-	h.mu.Unlock()
-	if allowed {
-		select {
-		case h.authSlots <- struct{}{}:
-			return true
-		default:
+		if len(h.attempts) >= maxAuthEntries {
+			var oldestKey string
+			var oldestReset time.Time
+			for key, value := range h.attempts {
+				if oldestKey == "" || value.reset.Before(oldestReset) {
+					oldestKey, oldestReset = key, value.reset
+				}
+			}
+			if oldestKey != "" {
+				delete(h.attempts, oldestKey)
+			}
 		}
 	}
-	c.Header("Retry-After", "60")
-	fail(c, 429, "Terlalu banyak percobaan. Coba lagi sebentar.")
-	return false
+	if w.count >= maxAuthAttempts {
+		remaining := int(math.Ceil(w.reset.Sub(now).Seconds()))
+		if remaining < 1 {
+			remaining = 1
+		}
+		return false, remaining
+	}
+	w.count++
+	h.attempts[identity] = w
+	return true, 0
 }
 
 func (h *server) authenticate(c *gin.Context) {
 	token, err := c.Cookie(cookieName)
 	if err != nil || len(token) != 52 {
-		fail(c, 401, "Masuk untuk mengakses fitur ini.")
+		fail(c, 401, "session_required", "Masuk untuk mengakses fitur ini.")
 		c.Abort()
 		return
 	}
@@ -189,9 +224,9 @@ func (h *server) authenticate(c *gin.Context) {
 		Take(&a).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			fail(c, 401, "Sesi sudah berakhir. Masuk kembali.")
+			fail(c, 401, "session_expired", "Sesi sudah berakhir. Masuk kembali.")
 		} else {
-			storageError(c)
+			h.storageError(c, err)
 		}
 		c.Abort()
 		return
@@ -207,7 +242,7 @@ func currentAccount(c *gin.Context) Account {
 
 func (h *server) logout(c *gin.Context) {
 	if err := h.db.WithContext(c.Request.Context()).Delete(&Session{}, "token_hash = ?", c.GetString("market.session")).Error; err != nil {
-		storageError(c)
+		h.storageError(c, err)
 		return
 	}
 	h.setCookie(c, "", -1)
