@@ -108,7 +108,7 @@ func New(cfg config.Config, deps Dependencies) *gin.Engine {
 	market.Register(api, deps.DB, deps.Marketplace, cfg.CORSOrigins, cfg.Environment == "production", log)
 	vacancy.Register(api, deps.DB, deps.Extractor, vacancy.Credentials{
 		Username: cfg.AdminUser, PasswordHash: cfg.AdminHash,
-		SecureCookie: cfg.Environment == "production", Origins: cfg.CORSOrigins, Logger: log,
+		SecureCookie: cfg.Environment == "production", Suggestions: cfg.Suggestions, Origins: cfg.CORSOrigins, Logger: log,
 	})
 	return router
 }

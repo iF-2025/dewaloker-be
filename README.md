@@ -36,6 +36,10 @@ Fields memakai enam kunci position, company, location, requirements, deadline, d
 
 Sesi berlangsung delapan jam. Cookie memakai Secure pada konfigurasi production. Endpoint kesehatan /health/live, /health/ready, dan /api/v1/status tetap tersedia untuk pemeriksaan layanan.
 
+## Saran AI (opsional)
+
+`POST /api/v1/drafts/{id}/suggestions` (perlu sesi) meminta layanan AI merapikan persyaratan dan cara melamar draf berstatus `draft`. Respons `{"suggestions": {"requirements", "application"}}` hanya berupa saran dan tidak mengubah draf. `GET /api/v1/session` menyertakan `suggestions: true|false` agar frontend tahu fitur aktif. Fitur mati secara default; nyalakan dengan `LLM_ENABLED=true` di API dan di layanan AI (bersama `ANTHROPIC_API_KEY` di layanan AI). Hanya satu permintaan saran berjalan pada satu waktu (429 `suggestions_busy` bila sibuk).
+
 ## Skema dan pemeriksaan
 
 - Drafts menyimpan id, kunci idempotensi, hash input, enam isian JSONB, kutipan awal, peringatan, teks sumber, poster, status, revisi, serta waktu pembuatan, pembaruan, dan persetujuan.

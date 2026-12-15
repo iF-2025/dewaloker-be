@@ -11,6 +11,23 @@ func TestLoad(t *testing.T) {
 		t.Fatalf("config: %+v, %v", cfg, err)
 	}
 }
+func TestSuggestionsAreOffByDefault(t *testing.T) {
+	t.Setenv("APP_ENV", "test")
+	t.Setenv("DATABASE_URL", "")
+	cfg, err := Load()
+	if err != nil || cfg.Suggestions {
+		t.Fatalf("suggestions must default to off: %+v, %v", cfg, err)
+	}
+	t.Setenv("LLM_ENABLED", "true")
+	if cfg, err = Load(); err != nil || !cfg.Suggestions {
+		t.Fatalf("LLM_ENABLED=true must switch suggestions on: %+v, %v", cfg, err)
+	}
+	t.Setenv("LLM_ENABLED", "maybe")
+	if _, err = Load(); err == nil {
+		t.Fatal("expected config error")
+	}
+}
+
 func TestRejectInvalidConfig(t *testing.T) {
 	for _, tc := range []struct{ name, key, value string }{
 		{"wildcard CORS", "CORS_ORIGINS", "*"},

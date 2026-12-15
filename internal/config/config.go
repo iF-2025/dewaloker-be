@@ -20,6 +20,7 @@ type Config struct {
 	DBMaxIdle   int
 	AdminUser   string
 	AdminHash   string
+	Suggestions bool
 }
 
 func Load() (Config, error) {
@@ -31,6 +32,11 @@ func Load() (Config, error) {
 		AdminUser:   strings.TrimSpace(os.Getenv("ADMIN_USERNAME")),
 		AdminHash:   strings.TrimSpace(os.Getenv("ADMIN_PASSWORD_HASH")),
 	}
+	suggestions, err := strconv.ParseBool(value("LLM_ENABLED", "false"))
+	if err != nil {
+		return cfg, fmt.Errorf("LLM_ENABLED must be true or false")
+	}
+	cfg.Suggestions = suggestions
 	for _, origin := range strings.Split(value("CORS_ORIGINS", "http://localhost:3000"), ",") {
 		origin = strings.TrimSpace(origin)
 		parsed, err := url.Parse(origin)
