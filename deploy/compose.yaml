@@ -36,6 +36,7 @@ services:
       AI_BASE_URL: http://ai:8000
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
       ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:-}
+      LLM_ENABLED: ${LLM_ENABLED:-false}
     depends_on:
       db:
         condition: service_healthy
@@ -50,6 +51,9 @@ services:
     image: ${DEWALOKER_AI_IMAGE:-ghcr.io/if-2025/dewaloker-ai:bootstrap}
     environment:
       APP_ENV: production
+      LLM_ENABLED: ${LLM_ENABLED:-false}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-gemini-3.5-flash-lite}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=2)"]
       interval: 5s

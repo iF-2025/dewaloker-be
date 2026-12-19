@@ -30,17 +30,20 @@ import (
 var recordID = regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 type handler struct {
-	db        *gorm.DB
-	extractor Extractor
-	log       *slog.Logger
+	db          *gorm.DB
+	extractor   Extractor
+	suggestions bool
+	log         *slog.Logger
 }
 
 type Credentials struct {
 	Username     string
 	PasswordHash string
 	SecureCookie bool
-	Origins      []string
-	Logger       *slog.Logger
+	// Suggestions turns on the optional AI tidy-up endpoint. Off by default.
+	Suggestions bool
+	Origins     []string
+	Logger      *slog.Logger
 }
 
 func Register(group *gin.RouterGroup, db *gorm.DB, extractor Extractor, credentials Credentials) {
@@ -48,16 +51,18 @@ func Register(group *gin.RouterGroup, db *gorm.DB, extractor Extractor, credenti
 	if log == nil {
 		log = slog.Default()
 	}
-	a := &access{db: db, log: log, user: credentials.Username, secure: credentials.SecureCookie}
+	_, canSuggest := extractor.(Suggester)
+	suggestions := credentials.Suggestions && canSuggest
+	a := &access{db: db, log: log, user: credentials.Username, secure: credentials.SecureCookie, suggestions: suggestions}
 	if cost, err := bcrypt.Cost([]byte(credentials.PasswordHash)); err == nil && cost >= 10 && cost <= 14 && a.user != "" {
 		a.hash = []byte(credentials.PasswordHash)
 		a.account = hashToken(a.user + "\x00" + credentials.PasswordHash)
 	}
-	h := &handler{db: db, extractor: extractor, log: log}
+	h := &handler{db: db, extractor: extractor, suggestions: suggestions, log: log}
 	scoped := group.Group("", trustedMutation(credentials.Origins))
 	scoped.POST("/session", a.signIn)
 	protected := scoped.Group("", a.require)
-	protected.GET("/session", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"username": a.user}) })
+	protected.GET("/session", a.respondSession)
 	protected.DELETE("/session", a.signOut)
 	protected.GET("/drafts", h.list)
 	protected.POST("/drafts", h.create)
@@ -65,6 +70,7 @@ func Register(group *gin.RouterGroup, db *gorm.DB, extractor Extractor, credenti
 	protected.GET("/drafts/:id/poster", h.poster)
 	protected.PUT("/drafts/:id", h.edit(false))
 	protected.POST("/drafts/:id/approve", h.edit(true))
+	protected.POST("/drafts/:id/suggestions", h.suggest)
 }
 
 func (h *handler) create(c *gin.Context) {
@@ -151,6 +157,12 @@ func (h *handler) create(c *gin.Context) {
 
 var ErrInvalidPoster = errors.New("invalid poster")
 var ErrMultipleVacancies = errors.New("multiple vacancies")
+var (
+	ErrSuggestionsDisabled    = errors.New("suggestions disabled")
+	ErrSuggestionsUnavailable = errors.New("suggestions unavailable")
+	ErrSuggestionRejected     = errors.New("suggestion rejected")
+	ErrSuggestionsBusy        = errors.New("suggestions busy")
+)
 
 func applyExtraction(draft *Draft, result Extraction) error {
 	text := result.SourceText
@@ -292,6 +304,44 @@ func (h *handler) get(c *gin.Context) {
 	var draft Draft
 	if h.find(c, h.db.Omit("poster"), &draft) {
 		h.respond(c, http.StatusOK, &draft)
+	}
+}
+
+func (h *handler) suggest(c *gin.Context) {
+	suggester, _ := h.extractor.(Suggester)
+	if !h.suggestions || suggester == nil {
+		fail(c, http.StatusServiceUnavailable, "suggestions_disabled", "Fitur saran AI dimatikan.")
+		return
+	}
+	var draft Draft
+	if !h.find(c, h.db.Omit("poster"), &draft) {
+		return
+	}
+	if draft.Status != draftStatus {
+		fail(c, http.StatusConflict, "review_conflict", "Draf yang sudah disetujui tidak dapat diberi saran.")
+		return
+	}
+	if draft.SourceText == "" {
+		fail(c, http.StatusUnprocessableEntity, "no_source_text", "Draf ini tidak memiliki teks sumber untuk dirapikan.")
+		return
+	}
+	if strings.TrimSpace(draft.Fields["requirements"]) == "" && strings.TrimSpace(draft.Fields["application"]) == "" {
+		fail(c, http.StatusUnprocessableEntity, "nothing_to_tidy", "Isi persyaratan atau cara melamar lebih dulu.")
+		return
+	}
+	suggestion, err := suggester.Suggest(c.Request.Context(), draft.SourceText, draft.Fields)
+	switch {
+	case err == nil:
+		c.JSON(http.StatusOK, gin.H{"suggestions": suggestion})
+	case errors.Is(err, ErrSuggestionsDisabled):
+		fail(c, http.StatusServiceUnavailable, "suggestions_disabled", "Fitur saran AI dimatikan.")
+	case errors.Is(err, ErrSuggestionRejected):
+		fail(c, http.StatusUnprocessableEntity, "suggestion_rejected", "Saran AI tidak sesuai sumber dan dibuang. Lanjutkan dengan isian Anda.")
+	case errors.Is(err, ErrSuggestionsBusy):
+		fail(c, http.StatusTooManyRequests, "suggestions_busy", "Saran AI sedang diproses. Coba lagi sebentar lagi.")
+	default:
+		h.logger(c).Warn("vacancy suggestion failed", "error", err)
+		fail(c, http.StatusBadGateway, "suggestions_unavailable", "Saran AI belum tersedia. Lanjutkan dengan isian Anda.")
 	}
 }
 

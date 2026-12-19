@@ -36,6 +36,12 @@ Fields memakai enam kunci position, company, location, requirements, deadline, d
 
 Sesi berlangsung delapan jam. Cookie memakai Secure pada konfigurasi production. Endpoint kesehatan /health/live, /health/ready, dan /api/v1/status tetap tersedia untuk pemeriksaan layanan.
 
+## Saran AI (opsional)
+
+`POST /api/v1/drafts/{id}/suggestions` (perlu sesi admin) memakai Gemini untuk merapikan persyaratan dan cara melamar pada draf. `GET /api/v1/session` menyertakan `suggestions` untuk mengontrol tampilan tombol di frontend. Saran baru tersimpan setelah admin menerapkan dan menyimpannya. Backend memproses satu permintaan pada satu waktu dan mengembalikan 429 `suggestions_busy` saat sibuk.
+
+Untuk mengaktifkan fitur lewat Docker Compose, isi `LLM_ENABLED=true` dan `GEMINI_API_KEY` di `.env`. Compose memberikan API key hanya ke layanan AI. Saat menjalankan layanan secara langsung, set `LLM_ENABLED=true` di kedua layanan dan `GEMINI_API_KEY` di layanan AI.
+
 ## Skema dan pemeriksaan
 
 - Drafts menyimpan id, kunci idempotensi, hash input, enam isian JSONB, kutipan awal, peringatan, teks sumber, poster, status, revisi, serta waktu pembuatan, pembaruan, dan persetujuan.

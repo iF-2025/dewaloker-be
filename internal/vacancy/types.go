@@ -79,6 +79,19 @@ type Extractor interface {
 	Extract(ctx context.Context, mime string, body []byte) (Extraction, error)
 }
 
+// Suggestion is an AI-tidied version of two free-text fields. It is advice only and
+// is never written to the draft.
+type Suggestion struct {
+	Requirements string `json:"requirements"`
+	Application  string `json:"application"`
+}
+
+// Suggester is optionally implemented by an Extractor that can tidy requirements and
+// application text from the source.
+type Suggester interface {
+	Suggest(ctx context.Context, source string, fields Fields) (Suggestion, error)
+}
+
 func Migrate(ctx context.Context, db *gorm.DB) error {
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec("SELECT pg_advisory_xact_lock(426058)").Error; err != nil {
