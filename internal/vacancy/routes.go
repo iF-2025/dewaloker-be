@@ -51,19 +51,18 @@ func Register(group *gin.RouterGroup, db *gorm.DB, extractor Extractor, credenti
 	if log == nil {
 		log = slog.Default()
 	}
-	a := &access{db: db, log: log, user: credentials.Username, secure: credentials.SecureCookie}
+	_, canSuggest := extractor.(Suggester)
+	suggestions := credentials.Suggestions && canSuggest
+	a := &access{db: db, log: log, user: credentials.Username, secure: credentials.SecureCookie, suggestions: suggestions}
 	if cost, err := bcrypt.Cost([]byte(credentials.PasswordHash)); err == nil && cost >= 10 && cost <= 14 && a.user != "" {
 		a.hash = []byte(credentials.PasswordHash)
 		a.account = hashToken(a.user + "\x00" + credentials.PasswordHash)
 	}
-	_, canSuggest := extractor.(Suggester)
-	h := &handler{db: db, extractor: extractor, suggestions: credentials.Suggestions && canSuggest, log: log}
+	h := &handler{db: db, extractor: extractor, suggestions: suggestions, log: log}
 	scoped := group.Group("", trustedMutation(credentials.Origins))
 	scoped.POST("/session", a.signIn)
 	protected := scoped.Group("", a.require)
-	protected.GET("/session", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"username": a.user, "suggestions": h.suggestions})
-	})
+	protected.GET("/session", a.respondSession)
 	protected.DELETE("/session", a.signOut)
 	protected.GET("/drafts", h.list)
 	protected.POST("/drafts", h.create)

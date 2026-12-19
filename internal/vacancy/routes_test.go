@@ -305,7 +305,10 @@ func TestSuggestions(t *testing.T) {
 
 	enabled := build(tidyStub{result: Suggestion{Requirements: "- Lulusan SMA", Application: "Kirim ke kerja@rekaan.example"}}, true)
 	send(enabled, "POST", "/drafts/11111111-2222-4333-8444-555555555555/suggestions", "", nil, "", 401)
-	send(enabled, "POST", "/session", "application/json", []byte(`{"username":"admin","password":"test-password"}`), "", 200)
+	login := []byte(`{"username":"admin","password":"test-password"}`)
+	if got := send(enabled, "POST", "/session", "application/json", login, "", 200); !bytes.Contains(got, []byte(`"suggestions":true`)) {
+		t.Fatalf("sign-in should advertise suggestions: %s", got)
+	}
 	if got := send(enabled, "GET", "/session", "", nil, "", 200); !bytes.Contains(got, []byte(`"suggestions":true`)) {
 		t.Fatalf("session should advertise suggestions: %s", got)
 	}

@@ -38,7 +38,9 @@ Sesi berlangsung delapan jam. Cookie memakai Secure pada konfigurasi production.
 
 ## Saran AI (opsional)
 
-`POST /api/v1/drafts/{id}/suggestions` (perlu sesi) meminta layanan AI merapikan persyaratan dan cara melamar draf berstatus `draft`. Respons `{"suggestions": {"requirements", "application"}}` hanya berupa saran dan tidak mengubah draf. `GET /api/v1/session` menyertakan `suggestions: true|false` agar frontend tahu fitur aktif. Fitur mati secara default; nyalakan dengan `LLM_ENABLED=true` di API dan di layanan AI (bersama `ANTHROPIC_API_KEY` di layanan AI). Hanya satu permintaan saran berjalan pada satu waktu (429 `suggestions_busy` bila sibuk).
+`POST /api/v1/drafts/{id}/suggestions` (perlu sesi admin) memakai Gemini untuk merapikan persyaratan dan cara melamar pada draf. `GET /api/v1/session` menyertakan `suggestions` untuk mengontrol tampilan tombol di frontend. Saran baru tersimpan setelah admin menerapkan dan menyimpannya. Backend memproses satu permintaan pada satu waktu dan mengembalikan 429 `suggestions_busy` saat sibuk.
+
+Untuk mengaktifkan fitur lewat Docker Compose, isi `LLM_ENABLED=true` dan `GEMINI_API_KEY` di `.env`. Compose memberikan API key hanya ke layanan AI. Saat menjalankan layanan secara langsung, set `LLM_ENABLED=true` di kedua layanan dan `GEMINI_API_KEY` di layanan AI.
 
 ## Skema dan pemeriksaan
 

@@ -12,6 +12,11 @@ Before rolling out the admin workspace, install the updated Compose file under
 service first, then the API, then the frontend. The API creates the draft and
 session tables when it starts.
 
+To enable draft suggestions, install the Compose configuration from this directory and add
+`LLM_ENABLED=true` and `GEMINI_API_KEY` to `/srv/dewaloker/production.env` on the VPS. The key is
+passed only to the AI container. Release the Gemini-capable AI image first, followed by the API
+and frontend images. `LLM_MODEL` can be set in `production.env` to override `gemini-3.5-flash-lite`.
+
 To inspect the deployed stack on the VPS:
 
 ```sh

@@ -21,15 +21,16 @@ const sessionCookie = "dewaloker_session"
 const sessionDuration = 8 * time.Hour
 
 type access struct {
-	db      *gorm.DB
-	log     *slog.Logger
-	user    string
-	hash    []byte
-	account string
-	secure  bool
-	mu      sync.Mutex
-	start   time.Time
-	count   int
+	db          *gorm.DB
+	log         *slog.Logger
+	user        string
+	hash        []byte
+	account     string
+	secure      bool
+	suggestions bool
+	mu          sync.Mutex
+	start       time.Time
+	count       int
 }
 
 func (a *access) logger(c *gin.Context) *slog.Logger {
@@ -78,7 +79,11 @@ func (a *access) signIn(c *gin.Context) {
 	}
 	db.Delete(&Session{}, "expires_at <= ?", now)
 	a.setCookie(c, token, int(sessionDuration.Seconds()))
-	c.JSON(http.StatusOK, gin.H{"username": a.user})
+	a.respondSession(c)
+}
+
+func (a *access) respondSession(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"username": a.user, "suggestions": a.suggestions})
 }
 
 func (a *access) canAttempt(now time.Time) bool {
